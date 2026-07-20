@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/
+runtime/*.sqlite3
+runtime/*.sqlite
+runtime/*.db
+runtime/*.db-wal
+runtime/*.db-shm
+backups/
+exports/
+logs/

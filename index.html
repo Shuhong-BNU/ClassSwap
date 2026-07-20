@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClassSwap｜学校请假调课与课表管理系统</title>
+  <link rel="stylesheet" href="styles/main.css">
+  <script defer src="js/namespace.js"></script>
+  <script defer src="js/runtime-mode.js"></script>
+  <script defer src="js/session-context.js"></script>
+  <script defer src="js/initial-data.js"></script>
+  <script defer src="js/api-client.js"></script>
+  <script defer src="js/data-model.js"></script>
+  <script defer src="js/schedule.js"></script>
+  <script defer src="js/date-utils.js"></script>
+  <script defer src="js/display-time.js"></script>
+  <script defer src="js/business-time.js"></script>
+  <script defer src="js/effective-schedule.js"></script>
+  <script defer src="js/scoring.js"></script>
+  <script defer src="js/exchange-solver.js"></script>
+  <script defer src="js/storage.js"></script>
+  <script defer src="js/storage-adapter.js"></script>
+  <script defer src="js/versioning.js"></script>
+  <script defer src="js/substitute.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div id="runtimeModeBanner" class="runtime-banner" role="status" aria-live="polite" hidden></div>
+  <main class="container">
+    <header class="app-header">
+      <div>
+        <p class="eyebrow">本地共享工作台</p>
+        <h1>ClassSwap｜学校请假调课与课表管理系统</h1>
+        <p class="subtitle">查询实际课表、统一处理请假调课，并保留每一次版本变化。</p>
+      </div>
+      <div class="header-status"><p id="termNotice" class="technical-note">正在读取活动学期。</p><p id="businessTimeDisplay" class="business-time-display" role="status" aria-live="polite"></p></div>
+    </header>
+
+    <nav class="tabs" aria-label="主导航">
+      <button class="tab is-active" type="button" data-section="schedulePanel">实际课表</button>
+      <button class="tab" type="button" data-section="leavePanel">请假调课</button>
+      <button class="tab" type="button" data-section="versionPanel">草稿与版本</button>
+      <button class="tab" type="button" data-section="teacherPanel">教师维护</button>
+      <button class="tab" type="button" data-section="auditPanel">操作日志</button>
+      <button class="tab" type="button" data-section="settingsPanel">数据设置</button>
+    </nav>
+
+    <div class="content">
+      <section id="schedulePanel" class="panel" aria-labelledby="scheduleTitle">
+        <div class="panel-heading"><div><p class="eyebrow">当前实际课表</p><h2 id="scheduleTitle">周课表查询</h2></div><span id="scheduleStatus" class="status-chip">按已确定版本显示</span></div>
+        <div class="toolbar query-toolbar">
+          <div class="segmented" role="group" aria-label="查询模式">
+            <label><input id="queryTeacher" type="radio" name="queryMode" value="teacher" checked>按教师</label>
+            <label><input id="queryGrade" type="radio" name="queryMode" value="grade">按年级</label>
+          </div>
+          <label>对象<select id="scheduleTeacherSelect"></select></label>
+          <label id="scheduleGradeField" hidden>对象<select id="scheduleGradeSelect"></select></label>
+          <label>周一所在周<input id="weekInput" type="date" value="2026-01-05" min="2026-01-01" max="2026-06-30"></label>
+          <button id="refreshWeekBtn" class="btn btn-primary" type="button">查询本周</button>
+        </div>
+        <div id="weeklyScheduleResult" class="schedule-result" aria-live="polite"></div>
+      </section>
+
+      <section id="leavePanel" class="panel" aria-labelledby="leaveTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">统一批次求解</p><h2 id="leaveTitle">请假调课</h2></div><span id="leaveStatus" class="status-chip">尚未加入请假</span></div>
+        <div class="form-grid leave-form">
+          <label>请假教师<select id="datedLeaveTeacherSelect"></select></label>
+          <label>开始日期<input id="leaveStartDate" type="date" min="2026-01-01" max="2026-06-30"></label>
+          <label>开始节次<select id="leaveStartPeriod"></select></label>
+          <label>结束日期<input id="leaveEndDate" type="date" min="2026-01-01" max="2026-06-30"></label>
+          <label>结束节次<select id="leaveEndPeriod"></select></label>
+          <label>请假原因<input id="leaveReason" type="text" placeholder="可选"></label>
+          <label class="span-2">备注<input id="leaveNotes" type="text" placeholder="可选"></label>
+        </div>
+        <div class="action-row">
+          <button id="addLeaveToBatchBtn" class="btn btn-primary" type="button">加入当前批次</button>
+          <button id="clearLeaveBatchBtn" class="btn btn-quiet" type="button">清空批次</button>
+          <button id="solveLeaveBatchBtn" class="btn btn-accent" type="button">生成整体方案</button>
+        </div>
+        <details class="solver-constraints"><summary>本次求解约束</summary><div id="solverConstraintSummary" class="constraint-list"></div></details>
+        <p id="formMessage" class="form-message" role="status" aria-live="polite"></p>
+        <div class="split-grid">
+          <div class="subpanel"><div class="subpanel-heading"><h3>当前批次</h3><span id="batchCount">0条</span></div><div id="leaveBatchList" class="stack-list"><p class="empty-state">先加入一位或多位请假教师。</p></div></div>
+          <div class="subpanel"><div class="subpanel-heading"><h3>方案选择</h3><span id="planCount">0套</span></div><div id="datedLeaveResult" class="stack-list"><p class="empty-state">生成方案后会显示完整 moves，可选择一套保存草稿。</p></div><button id="saveDraftBtn" class="btn btn-primary" type="button" disabled>保存所选方案为草稿</button></div>
+        </div>
+      </section>
+
+      <section id="versionPanel" class="panel" aria-labelledby="versionTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">可追溯操作</p><h2 id="versionTitle">草稿与版本</h2></div><span id="storageMessage" class="status-chip" role="status" aria-live="polite">正在加载数据</span></div>
+        <div class="split-grid">
+          <div class="subpanel"><div class="subpanel-heading"><h3>草稿</h3><span id="draftCount">0份</span></div><div id="draftList" class="stack-list"><p class="empty-state">保存方案后会出现在这里。</p></div></div>
+          <div class="subpanel"><div class="subpanel-heading"><h3>版本历史与Diff</h3><span id="versionCount">0个版本</span></div><div id="versionList" class="stack-list"><p class="empty-state">确定草稿后会生成版本。</p></div></div>
+        </div>
+      </section>
+
+      <section id="teacherPanel" class="panel" aria-labelledby="teacherTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">基础数据维护</p><h2 id="teacherTitle">教师维护</h2></div></div>
+        <div class="form-grid teacher-form">
+          <label>教师<select id="maintenanceTeacherSelect"></select></label>
+          <label>姓名<input id="maintenanceTeacherName" type="text"></label>
+          <label>能力类型<select id="maintenanceCapabilityType"><option value="subjects">学科</option><option value="grades">年级</option></select></label>
+          <label>能力值<input id="maintenanceCapabilityValue" type="text"></label>
+        </div>
+        <div class="action-row"><button id="addTeacherBtn" class="btn btn-primary" type="button">新增教师</button><button id="renameTeacherBtn" class="btn" type="button">修改姓名</button><button id="toggleTeacherBtn" class="btn btn-quiet" type="button">停用或恢复</button><button id="addCapabilityBtn" class="btn" type="button">增加能力</button><button id="removeCapabilityBtn" class="btn btn-quiet" type="button">删除附加能力</button></div>
+      </section>
+
+      <section id="auditPanel" class="panel" aria-labelledby="auditTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">追加式审计记录</p><h2 id="auditTitle">操作日志</h2></div><button id="refreshAuditBtn" class="btn btn-small" type="button">刷新日志</button></div>
+        <div class="toolbar form-grid audit-filters"><label>开始日期<input id="auditStartDate" type="date"></label><label>结束日期<input id="auditEndDate" type="date"></label><label>操作者<select id="auditOperatorFilter"><option value="">全部操作者</option></select></label><label>设备<select id="auditDeviceFilter"><option value="">全部设备</option></select></label><label>动作类型<select id="auditActionFilter"><option value="">全部动作</option></select></label><label>结果<select id="auditSuccessFilter"><option value="">全部结果</option><option value="true">成功</option><option value="false">失败</option></select></label></div>
+        <div id="auditEventList" class="audit-list" aria-live="polite"><p class="empty-state">暂无操作日志。</p></div><div class="action-row"><button id="loadMoreAuditBtn" class="btn" type="button">加载更多</button></div>
+      </section>
+
+      <section id="settingsPanel" class="panel" aria-labelledby="settingsTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">共享数据</p><h2 id="settingsTitle">数据设置</h2></div></div>
+        <div id="sharedIdentityPanel" class="subpanel identity-panel">
+          <div class="subpanel-heading"><h3>当前操作者与设备</h3><span id="sessionIdentityStatus">正在读取</span></div>
+          <div class="form-grid identity-fields">
+            <label>设备名称<input id="sessionDeviceName" type="text" maxlength="100"></label>
+            <label>当前操作者<input id="sessionOperatorName" type="text" maxlength="100"></label>
+          </div>
+          <div class="action-row"><button id="saveSessionIdentityBtn" class="btn btn-primary" type="button">保存身份</button><button id="clearSessionOperatorBtn" class="btn btn-quiet" type="button">清除当前操作者</button></div>
+          <p id="sessionIdentityMessage" class="form-message" role="status" aria-live="polite"></p>
+        </div>
+        <div class="subpanel business-time-panel">
+          <div class="subpanel-heading"><h3>当前业务时间</h3><span>仅使用本机时间或本地手动设置</span></div>
+          <div class="segmented business-time-modes" role="group" aria-label="当前业务时间模式">
+            <label><input id="businessTimeSystem" type="radio" name="businessTimeMode" value="system">跟随本机时间</label>
+            <label><input id="businessTimeManual" type="radio" name="businessTimeMode" value="manual">手动业务时间</label>
+          </div>
+          <div id="manualBusinessTimeFields" class="form-grid business-time-fields" hidden>
+            <label>业务日期<input id="businessTimeDate" type="date" min="2026-01-01" max="2026-06-30"></label>
+            <label>业务时间<input id="businessTimeClock" type="time"></label>
+          </div>
+          <div class="action-row"><button id="saveBusinessTimeBtn" class="btn btn-primary" type="button">保存业务时间</button></div>
+          <p id="businessTimeMessage" class="form-message" role="status" aria-live="polite"></p>
+        </div>
+        <div class="action-row"><button id="exportDataBtn" class="btn" type="button">导出业务JSON</button><label class="btn file-button">从旧版JSON迁移<input id="importDataInput" type="file" accept="application/json" hidden></label><button id="resetDataBtn" class="btn btn-quiet" type="button">恢复默认数据</button></div>
+        <p id="migrationSummary" class="technical-note">业务 JSON 用于旧版迁移和数据交换；完整迁移请使用数据库迁移包。</p>
+        <div id="sharedBackupPanel" class="subpanel backup-panel">
+          <div class="subpanel-heading"><h3>完整数据库迁移包</h3><span>ZIP · SQLite 一致性快照</span></div>
+          <div class="action-row"><button id="exportPortableBackupBtn" class="btn btn-primary" type="button">导出完整迁移包</button><label class="btn file-button">恢复完整迁移包<input id="restorePortableBackupInput" type="file" accept="application/zip,.zip" hidden></label></div>
+          <p id="backupMessage" class="form-message" role="status" aria-live="polite"></p>
+        </div>
+        <div id="semesterImportPanel" class="subpanel semester-import-panel">
+          <div class="subpanel-heading"><h3>新学期导入向导</h3><span id="semesterImportStatus">等待标准模板</span></div>
+          <div class="segmented import-modes" role="group" aria-label="新学期创建方式"><label><input id="semesterModeUpload" type="radio" name="semesterImportMode" value="upload" checked>上传模板</label><label><input id="semesterModeCopy" type="radio" name="semesterImportMode" value="copy">复制当前基础数据</label></div>
+          <div class="form-grid semester-fields"><label>学期ID<input id="newSemesterId" type="text" placeholder="例如 2026-H2"></label><label>学期名称<input id="newSemesterName" type="text"></label><label>开始日期<input id="newSemesterStart" type="date"></label><label>结束日期<input id="newSemesterEnd" type="date"></label><label><input id="newSemesterInactive" type="checkbox" checked disabled> 导入后暂不激活</label></div>
+          <ol id="semesterImportSteps" class="wizard-steps" aria-label="新学期导入进度">
+            <li data-import-step="1">选择新学期导入</li><li data-import-step="2">确认学期信息</li><li data-import-step="3">上传标准模板</li><li data-import-step="4">统一校验</li><li data-import-step="5">差异预览</li><li data-import-step="6">自动备份</li><li data-import-step="7">导入非活动学期</li><li data-import-step="8">导入后验证</li><li data-import-step="9">确认激活</li>
+          </ol>
+          <p class="technical-note">必填：semesters、teachers、subjects、grades、teacher_capabilities、weekly_schedule、periods、school_calendar、blocked_slots；可选：leave_requests。</p>
+          <div class="action-row"><button id="downloadBlankSemesterTemplateBtn" class="btn" type="button">下载空白模板</button><button id="downloadCurrentSemesterTemplateBtn" class="btn" type="button">下载当前学期数据模板</button><button id="copyCurrentSemesterBtn" class="btn" type="button">复制当前基础数据</button><label class="btn file-button">选择模板ZIP<input id="semesterTemplateInput" type="file" accept="application/zip,.zip" hidden></label><label class="btn file-button">选择多个CSV<input id="semesterFilesInput" type="file" accept=".csv,application/json" multiple hidden></label><button id="validateSemesterFilesBtn" class="btn" type="button" disabled>校验已选CSV</button><button id="previewSemesterImportBtn" class="btn" type="button" disabled>查看差异</button><button id="commitSemesterImportBtn" class="btn btn-primary" type="button" disabled>备份并导入</button><button id="activateSemesterBtn" class="btn btn-accent" type="button" disabled>激活新学期</button></div>
+          <div id="semesterImportSummary" class="import-summary" aria-live="polite"><p class="empty-state">请选择标准模板 ZIP。</p></div>
+          <p id="semesterImportMessage" class="form-message" role="status" aria-live="polite"></p>
+        </div>
+        <div class="subpanel audit-panel"><div class="subpanel-heading"><h3>最近操作</h3><button id="showAuditLogBtn" class="btn btn-small" type="button">查看全部操作日志</button></div><p id="recentAuditSummary" class="technical-note">完整记录请在“操作日志”页面查看。</p></div>
+      </section>
+    </div>
+    <footer id="baseCourseStatus">基础课程只读；所有实际调课通过确定版本叠加。</footer>
+  </main>
+  <div id="sessionOnboardingDialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sessionOnboardingTitle" hidden>
+    <section class="modal-panel">
+      <p class="eyebrow">启动确认</p><h2 id="sessionOnboardingTitle">确认本次使用信息</h2>
+      <label>设备名称<input id="onboardingDeviceName" type="text" maxlength="100"></label>
+      <label>当前操作者<input id="onboardingOperatorName" type="text" maxlength="100"></label>
+      <p id="onboardingBusinessTime" class="technical-note"></p>
+      <div id="onboardingManualChoices" class="action-row" hidden><button id="keepManualBusinessTimeBtn" class="btn" type="button">继续使用手动业务时间</button><button id="useSystemBusinessTimeBtn" class="btn" type="button">切回跟随本机时间</button></div>
+      <div class="action-row"><button id="confirmSessionOnboardingBtn" class="btn btn-primary" type="button">进入系统</button></div>
+      <p id="sessionOnboardingMessage" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+</body>
+</html>

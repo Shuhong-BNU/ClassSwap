@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClassSwap 测试</title>
+  <style>
+    body { max-width: 920px; margin: 32px auto; padding: 0 18px; background: #f4f7f9; color: #213547; font: 16px/1.55 "Microsoft YaHei", Arial, sans-serif; }
+    main { padding: 26px; background: #fff; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.09); }
+    h1 { margin-top: 0; }.summary { display: flex; gap: 12px; margin: 18px 0; }.counter { padding: 8px 13px; border-radius: 5px; font-weight: 700; }.pass { background: #e8f5e9; color: #1b5e20; }.fail { background: #ffebee; color: #b71c1c; }.pending { background: #e3f2fd; color: #0d47a1; }
+    #results { padding-left: 22px; }.test-pass { color: #1b5e20; }.test-fail { color: #b71c1c; font-weight: 700; } .note { color: #546e7a; }.fixture { display: none; }
+  </style>
+  <script defer src="../js/namespace.js"></script>
+  <script defer src="../js/initial-data.js"></script>
+  <script defer src="../js/data-model.js"></script>
+  <script defer src="../js/schedule.js"></script>
+  <script defer src="../js/date-utils.js"></script>
+  <script defer src="../js/business-time.js"></script>
+  <script defer src="../js/effective-schedule.js"></script>
+  <script defer src="../js/scoring.js"></script>
+  <script defer src="../js/exchange-solver.js"></script>
+  <script defer src="../js/storage.js"></script>
+  <script defer src="../js/versioning.js"></script>
+  <script defer src="../js/substitute.js"></script>
+  <script defer src="../js/ui.js"></script>
+  <script defer src="tests.js"></script>
+</head>
+<body>
+  <main>
+    <h1>ClassSwap｜学校请假调课与课表管理系统测试</h1>
+    <p class="note">本页不依赖网络或第三方框架，可直接双击打开。</p>
+    <div class="summary"><span id="passed" class="counter pass">通过：0</span><span id="failed" class="counter fail">失败：0</span></div>
+    <ol id="results"></ol>
+    <div class="fixture" aria-hidden="true">
+      <select id="teacherSelect"><option value="">-- 选择教师 --</option></select><select id="leaveTeacherSelect"><option value="">-- 选择教师 --</option></select>
+      <select id="startDaySelect"></select><select id="endDaySelect"></select>
+      <select id="startPeriodSelect"></select><select id="endPeriodSelect"></select>
+    </div>
+    <p class="note">基础课程迁移核验由命令行测试 `deno run --allow-read tests/migration-check.js` 完成；本页保持 file:// 自包含。</p>
+  </main>
+</body>
+</html>
