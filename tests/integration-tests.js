@@ -207,6 +207,7 @@
         var originalProjection = win.CourseScheduler.effectiveSchedule.getTeacherSlotProjection('teacher-01', '2026-01-05', '第三节', activeMoves);
         assert(originalProjection.status === 'original_slot_reassigned' && originalProjection.actual, '已确定方案没有形成教师原课最终投影');
         var finalTeacherName = win.CourseScheduler.model.getTeacher(originalProjection.actual.teacher).name;
+        var originalTeacherName = win.CourseScheduler.model.getTeacher(originalProjection.original.teacher).name;
         var finalCourseText = '实际：' + finalTeacherName + ' · ' + originalProjection.actual.subject + '（' + originalProjection.actual.grade + '）';
 
         var firstTeacherText = await renderScheduleIn(win, doc, 'teacher', 'teacher-01');
@@ -214,11 +215,11 @@
         assert(firstTeacherText.indexOf('原课被调整') !== -1, '教师原请假时段未显示原课被调整');
         assert(firstTeacherText.indexOf('调入 / 补课') !== -1, '教师补课时段未显示 moved_in');
         assert(firstTeacherText.indexOf(finalCourseText) !== -1, '教师原时段未显示已确定方案的最终教师和学科');
-        assert(firstTeacherText.indexOf('原课：teacher-01 · 数学') !== -1, '教师原时段缺少原教师或原学科');
+        assert(firstTeacherText.indexOf('原课：' + originalTeacherName + ' · ' + originalProjection.original.subject) !== -1, '教师原时段缺少原教师或原学科');
         assert(firstTeacherText === secondTeacherText, '两个客户端教师实际课表显示不一致');
 
-        var firstGradeText = await renderScheduleIn(win, doc, 'grade', '四年级');
-        var secondGradeText = await renderScheduleIn(secondWin, secondDoc, 'grade', '四年级');
+        var firstGradeText = await renderScheduleIn(win, doc, 'grade', originalProjection.original.grade);
+        var secondGradeText = await renderScheduleIn(secondWin, secondDoc, 'grade', originalProjection.original.grade);
         assert(firstGradeText.indexOf('调整课程') !== -1, '年级课表未标识已调整课程');
         assert(firstGradeText.indexOf(originalProjection.actual.subject) !== -1, '年级课表未显示最终学科');
         assert(firstGradeText.indexOf('授课教师：' + finalTeacherName) !== -1, '年级课表未显示最终授课教师');
@@ -240,7 +241,7 @@
       });
 
       await test('单人多节方案可选择保存并确定', async function () { show('leavePanel'); await clearBatch(); await addLeave('teacher-01', '2026-01-05', '第三节', '2026-01-06', '第二节'); await solveAndSelect(); await saveAndConfirm(); assert(runtime().getState().versions.length === 3, '多节方案未生成确定版本'); });
-      await test('两位教师加入同一批次', async function () { await reset(); await addLeave('teacher-01', '2026-01-05', '第三节', '2026-01-05', '第三节'); await addLeave('teacher-10', '2026-01-06', '第一节', '2026-01-06', '第一节'); assert(runtime().getLeaveBatch().length === 2, '多人批次不是2条'); });
+      await test('两位教师加入同一批次', async function () { await reset(); await addLeave('teacher-01', '2026-01-05', '第三节', '2026-01-05', '第三节'); await addLeave('teacher-10', '2026-01-06', '第二节', '2026-01-06', '第二节'); assert(runtime().getLeaveBatch().length === 2, '多人批次不是2条'); });
       await test('生成多人方案并验证普通失败、409回滚和按钮恢复', async function () {
         await solveAndSelect();
         await saveAndConfirm();
