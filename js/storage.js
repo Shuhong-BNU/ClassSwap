@@ -1,7 +1,7 @@
 (function (app) {
   'use strict';
 
-  var key = 'classswap-v1';
+  var key = ((app.runtimeIdentity && app.runtimeIdentity.storagePrefix) || 'classswap_public_demo_v1') + ':business_state';
   var schemaVersion = 1;
 
   function defaultState() {

@@ -104,7 +104,7 @@
 
       await test('新浏览器会话需要确认身份和业务时间，刷新后不重复', async function () {
         var reloaded = new Promise(function (resolve) { frame.addEventListener('load', resolve, { once: true }); });
-        win.sessionStorage.removeItem('classswap-session-confirmed-v1');
+        win.sessionStorage.removeItem('classswap_public_demo_v1:session_confirmed');
         win.location.reload();
         await reloaded;
         win = frame.contentWindow;

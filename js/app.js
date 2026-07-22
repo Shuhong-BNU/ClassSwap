@@ -75,7 +75,7 @@
     try {
       var runtimeMode = app.runtimeReady ? await app.runtimeReady : app.runtimeMode;
       if (adapter.isShared && (!runtimeMode || !runtimeMode.shared)) {
-        throw new Error('无法连接共享 SQLite 服务。');
+        throw new Error((runtimeMode && runtimeMode.error) || '无法连接共享 SQLite 服务。');
       }
       loaded = await adapter.load();
       adopt(loaded);
@@ -1155,7 +1155,10 @@
       renderSolverConstraints();
     }
 
-    function onboardingStorageKey() { return 'classswap-session-confirmed-v1'; }
+    function onboardingStorageKey() {
+      var identity = app.runtimeIdentity || {};
+      return (identity.storagePrefix || 'classswap_public_demo_v1') + ':session_confirmed';
+    }
     function onboardingConfirmed() {
       try { return window.sessionStorage.getItem(onboardingStorageKey()) === '1'; } catch (_error) { return false; }
     }

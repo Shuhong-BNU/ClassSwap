@@ -35,6 +35,8 @@ from .state_store import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+APP_IDENTITY = "classswap-public-demo"
+ENVIRONMENT = "public-demo"
 PUBLIC_DIRECTORIES = {"js", "styles", "tests"}
 MAX_JSON_BODY = 8 * 1024 * 1024
 MAX_BACKUP_BODY = 128 * 1024 * 1024
@@ -136,6 +138,13 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
             write_error(self, HTTPStatus.FORBIDDEN, "untrusted_origin", "拒绝不可信来源的写请求。")
         return allowed
 
+    def _identity_allowed(self) -> bool:
+        supplied = self.headers.get("X-App-Identity", "").strip()
+        if supplied and supplied != APP_IDENTITY:
+            write_error(self, HTTPStatus.CONFLICT, "app_identity_mismatch", "当前页面与本地后端不是同一项目，已拒绝写入。")
+            return False
+        return True
+
     def _audit_context(self) -> AuditContext:
         request_id = self.headers.get("X-Request-Id", "").strip() or None
         operator_id = self.headers.get("X-Operator-Id", "").strip() or None
@@ -231,7 +240,7 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
     def _route_get(self) -> bool:
         path = urlsplit(self.path).path
         if path == "/api/health":
-            write_json(self, {"ok": True, "status": "ok", "database": "ok", "schema_version": self.server.database.schema_version()})
+            write_json(self, {"ok": True, "status": "ok", "database": "ok", "schema_version": self.server.database.schema_version(), "app_identity": APP_IDENTITY, "environment": ENVIRONMENT})
             return True
         if path == "/api/meta":
             write_json(self, {"ok": True, "application_version": APPLICATION_VERSION, "schema_version": self.server.database.schema_version(), "data_revision": self.server.database.data_revision(), "active_semester_id": self.server.database.active_semester_id(), "storage": "sqlite"})
@@ -621,6 +630,8 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
     def _route_write(self) -> None:
         if not self._origin_allowed():
             return
+        if not self._identity_allowed():
+            return
         context = None
         event = None
         try:
@@ -888,7 +899,7 @@ def create_server(host: str, port: int, data_dir: Path, root: Path = PROJECT_ROO
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="ClassSwap本地主机服务")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    parser.add_argument("--port", type=int, default=8766, help="监听端口，默认 8766")
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "runtime", help="SQLite 数据目录")
     return parser
 
@@ -907,8 +918,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"无法启动本地服务：{error}", file=sys.stderr)
         return 2
     address = f"http://{args.host}:{args.port}/"
-    print(f"ClassSwap已启动：{address}")
-    print(f"数据库：{server.database.path}")
+    print("项目类型：ClassSwap 脱敏演示 / 数据均为虚构")
+    print(f"端口：{args.port}")
+    print(f"访问地址：{address}")
+    print(f"数据库路径：{server.database.path}")
     print("按 Ctrl+C 正常停止。")
     try:
         server.serve_forever(poll_interval=0.25)

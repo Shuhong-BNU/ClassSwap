@@ -1,7 +1,7 @@
 (function (app, global) {
   'use strict';
 
-  var STORAGE_KEY = 'classswap-session-v1';
+  var STORAGE_KEY = ((app.runtimeIdentity && app.runtimeIdentity.storagePrefix) || 'classswap_public_demo_v1') + ':session';
   var SCHEMA_VERSION = 1;
   var MAX_ID_LENGTH = 128;
   var MAX_NAME_LENGTH = 100;

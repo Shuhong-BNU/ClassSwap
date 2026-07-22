@@ -10,7 +10,7 @@ from server.backup import PortableBackupManager
 from server.database import Database
 from server.semester_import import SemesterImportService
 from server.semester_templates import build_template_zip
-from server.state_store import RevisionConflictError
+from server.state_store import RevisionConflictError, StateStore
 from server.state_store import StateValidationError
 from server_tests.test_semester_templates import make_package, mutate_csv, package_files
 
@@ -109,6 +109,13 @@ class SemesterImportTests(unittest.TestCase):
         self.assertEqual(snapshot["model_data"]["subjectNames"], {"S001": "数学"})
         self.assertEqual(snapshot["model_data"]["gradeNames"], {"G01": "一年级"})
         self.assertEqual(snapshot["state"]["versions"][0]["actionType"], "initial")
+        round_trip = StateStore(self.database).write_state(
+            snapshot["data_revision"],
+            snapshot["state"],
+            snapshot["active_leave_batch"],
+            snapshot["generated_plans"],
+        )
+        self.assertEqual(round_trip["state"]["versions"][0]["actionType"], "initial")
         self.assertEqual(snapshot["model_data"]["calendarExceptions"][0]["dayType"], "holiday")
         self.assertEqual(snapshot["model_data"]["unavailableSlots"][0]["label"], "固定禁用时段")
         with self.database.read() as connection:

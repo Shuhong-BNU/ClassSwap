@@ -51,7 +51,7 @@ Windows：
 start.bat
 ```
 
-打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。服务只绑定本机回环地址；不要直接暴露到公网。
+打开 [http://127.0.0.1:8766/](http://127.0.0.1:8766/)。这是脱敏演示服务，只绑定本机回环地址；不要直接暴露到公网。
 
 ## 测试
 
@@ -66,7 +66,7 @@ deno run --allow-read tests/migration-check.js
 deno run --allow-read tests/school-name-scan.js
 ```
 
-页面集成测试使用正式服务和浏览器打开 `http://127.0.0.1:8765/tests/integration-runner.html`。完整测试矩阵见 [测试指南](docs/TESTING.md)。
+页面集成测试使用脱敏演示服务和浏览器打开 `http://127.0.0.1:8766/tests/integration-runner.html`。完整测试矩阵见 [测试指南](docs/TESTING.md)。
 
 ## 项目结构
 

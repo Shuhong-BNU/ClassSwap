@@ -3,6 +3,8 @@
 
   function requestHeaders(options) {
     var headers = Object.assign({}, (options && options.headers) || {});
+    var identity = app.runtimeIdentity && app.runtimeIdentity.appIdentity;
+    if (identity) { headers['X-App-Identity'] = identity; }
     var context = app.sessionContext && app.sessionContext.buildRequestContext();
     if (!context) { return headers; }
     headers['X-Request-Id'] = context.request_id;

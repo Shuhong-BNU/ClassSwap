@@ -1,7 +1,7 @@
 const root = new URL('../', import.meta.url);
 const source = await Deno.readTextFile(new URL('js/session-context.js', root));
 
-const BUSINESS_STATE_KEY = 'classswap-v1';
+const BUSINESS_STATE_KEY = 'classswap_public_demo_v1:business_state';
 
 function assert(condition, message) {
   if (!condition) { throw new Error(message || '断言失败'); }
@@ -16,7 +16,7 @@ function assertEqual(actual, expected, message) {
 function createStorage(initialValue) {
   const values = Object.create(null);
   const calls = [];
-  if (initialValue !== undefined) { values['classswap-session-v1'] = initialValue; }
+  if (initialValue !== undefined) { values['classswap_public_demo_v1:session'] = initialValue; }
   return {
     calls,
     values,

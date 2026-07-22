@@ -679,7 +679,7 @@ class StateStore:
                 raise StateValidationError("版本号重复。")
             version_numbers.add(number)
             versions_by_number[number] = version
-            if version.get("actionType") not in {"confirm", "revert"}:
+            if version.get("actionType") not in {"initial", "confirm", "revert"}:
                 raise StateValidationError("版本 actionType 无效。")
             version_moves = _require_list(version.get("moves"), "version.moves")
             self._validate_moves(
@@ -694,7 +694,7 @@ class StateStore:
             _require_dict(snapshot, "version.stateSnapshot")
             if version["actionType"] == "confirm":
                 confirmed_numbers.add(number)
-            else:
+            elif version["actionType"] == "revert":
                 reverted_number = _require_text(
                     version.get("revertedVersion"), "version.revertedVersion"
                 )

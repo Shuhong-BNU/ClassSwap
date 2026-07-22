@@ -16,6 +16,6 @@ if not defined PYTHON_CMD (
   exit /b 1
 )
 
-echo Starting local service on http://127.0.0.1:8765/
+echo Starting ClassSwap public demo on http://127.0.0.1:8766/
 %PYTHON_CMD% -m server.app %*
 exit /b %errorlevel%
