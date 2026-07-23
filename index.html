@@ -22,6 +22,7 @@
   <script defer src="js/storage.js"></script>
   <script defer src="js/storage-adapter.js"></script>
   <script defer src="js/versioning.js"></script>
+  <script defer src="js/statistics-csv.js"></script>
   <script defer src="js/substitute.js"></script>
   <script defer src="js/ui.js"></script>
   <script defer src="js/app.js"></script>
@@ -42,6 +43,7 @@
       <button class="tab is-active" type="button" data-section="schedulePanel">实际课表</button>
       <button class="tab" type="button" data-section="leavePanel">请假调课</button>
       <button class="tab" type="button" data-section="versionPanel">草稿与版本</button>
+      <button class="tab" type="button" data-section="statisticsPanel">台账与统计</button>
       <button class="tab" type="button" data-section="teacherPanel">教师维护</button>
       <button class="tab" type="button" data-section="auditPanel">操作日志</button>
       <button class="tab" type="button" data-section="settingsPanel">数据设置</button>
@@ -57,10 +59,14 @@
           </div>
           <label>对象<select id="scheduleTeacherSelect"></select></label>
           <label id="scheduleGradeField" hidden>对象<select id="scheduleGradeSelect"></select></label>
-          <label>周一所在周<input id="weekInput" type="date" value="2026-01-05" min="2026-01-01" max="2026-06-30"></label>
+          <button id="previousWeekBtn" class="btn btn-small" type="button">上一周</button>
+          <label>周一所在周<input id="weekInput" type="date" value="2026-01-05"></label>
+          <button id="nextWeekBtn" class="btn btn-small" type="button">下一周</button>
           <button id="refreshWeekBtn" class="btn btn-primary" type="button">查询本周</button>
         </div>
         <div id="weeklyScheduleResult" class="schedule-result" aria-live="polite"></div>
+        <div class="toolbar query-toolbar"><label>全校日课表日期<input id="dayInput" type="date" value="2026-01-05"></label><button id="refreshDayBtn" class="btn" type="button">查询全校日课表</button></div>
+        <div id="dailyScheduleResult" class="schedule-result" aria-live="polite"></div>
       </section>
 
       <section id="leavePanel" class="panel" aria-labelledby="leaveTitle" hidden>
@@ -71,7 +77,8 @@
           <label>开始节次<select id="leaveStartPeriod"></select></label>
           <label>结束日期<input id="leaveEndDate" type="date" min="2026-01-01" max="2026-06-30"></label>
           <label>结束节次<select id="leaveEndPeriod"></select></label>
-          <label>请假原因<input id="leaveReason" type="text" placeholder="可选"></label>
+          <label>请假性质<select id="leaveType"><option value="personal">因私请假</option><option value="official">因公请假</option></select></label>
+          <label>请假原因<select id="leaveReason"><option value="sick">病假</option><option value="personal">事假</option><option value="other">其他</option></select></label>
           <label class="span-2">备注<input id="leaveNotes" type="text" placeholder="可选"></label>
         </div>
         <div class="action-row">
@@ -85,6 +92,14 @@
           <div class="subpanel"><div class="subpanel-heading"><h3>当前批次</h3><span id="batchCount">0条</span></div><div id="leaveBatchList" class="stack-list"><p class="empty-state">先加入一位或多位请假教师。</p></div></div>
           <div class="subpanel"><div class="subpanel-heading"><h3>方案选择</h3><span id="planCount">0套</span></div><div id="datedLeaveResult" class="stack-list"><p class="empty-state">生成方案后会显示完整 moves，可选择一套保存草稿。</p></div><button id="saveDraftBtn" class="btn btn-primary" type="button" disabled>保存所选方案为草稿</button></div>
         </div>
+      </section>
+
+      <section id="statisticsPanel" class="panel" aria-labelledby="statisticsTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">当前有效版本口径</p><h2 id="statisticsTitle">请假台账与统计</h2></div><button id="refreshStatisticsBtn" class="btn btn-small" type="button">刷新统计</button></div>
+        <div class="toolbar form-grid"><label>开始日期<input id="statisticsStartDate" type="date"></label><label>结束日期<input id="statisticsEndDate" type="date"></label><label>性质<select id="statisticsLeaveType"><option value="">全部性质</option><option value="personal">因私请假</option><option value="official">因公请假</option></select></label><label>状态<select id="statisticsStatusFilter"><option value="">全部状态</option><option value="pending">待处理</option><option value="draft_pending">草稿待确认</option><option value="confirmed_partial">已确认部分解决</option><option value="confirmed_complete">已确认全部解决</option><option value="reverted_pending">撤销后待处理</option></select></label></div>
+        <p id="statisticsSummary" class="technical-note">正在读取统计。</p>
+        <div class="action-row"><button id="downloadLedgerCsvBtn" class="btn" type="button">导出请假明细 CSV</button><button id="downloadLeaveStatisticsCsvBtn" class="btn" type="button">导出请假统计 CSV</button><button id="downloadCollaborationCsvBtn" class="btn" type="button">导出协同统计 CSV</button></div>
+        <div id="leaveLedgerResult" class="schedule-result"></div><div id="leaveStatisticsResult" class="schedule-result"></div><div id="collaborationStatisticsResult" class="schedule-result"></div>
       </section>
 
       <section id="versionPanel" class="panel" aria-labelledby="versionTitle" hidden>
@@ -136,7 +151,7 @@
           <div class="action-row"><button id="saveBusinessTimeBtn" class="btn btn-primary" type="button">保存业务时间</button></div>
           <p id="businessTimeMessage" class="form-message" role="status" aria-live="polite"></p>
         </div>
-        <div class="action-row"><button id="exportDataBtn" class="btn" type="button">导出业务JSON</button><label class="btn file-button">从旧版JSON迁移<input id="importDataInput" type="file" accept="application/json" hidden></label><button id="resetDataBtn" class="btn btn-quiet" type="button">恢复默认数据</button></div>
+        <div class="action-row"><button id="exportDataBtn" class="btn" type="button">导出业务JSON</button><label class="btn file-button">从旧版JSON迁移<input id="importDataInput" type="file" accept="application/json" hidden></label><button id="resetDataBtn" class="btn btn-quiet" type="button">恢复空白数据</button><button id="resetDemoScenarioBtn" class="btn btn-primary" type="button">恢复合成演示现场</button></div>
         <p id="migrationSummary" class="technical-note">业务 JSON 用于旧版迁移和数据交换；完整迁移请使用数据库迁移包。</p>
         <div id="sharedBackupPanel" class="subpanel backup-panel">
           <div class="subpanel-heading"><h3>完整数据库迁移包</h3><span>ZIP · SQLite 一致性快照</span></div>

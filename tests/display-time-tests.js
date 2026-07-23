@@ -14,6 +14,10 @@ Deno.test('北京时间格式化处理跨日 UTC', () => {
 
 Deno.test('北京时间格式化支持版本和审计时间戳', () => {
   assertEquals(formatBeijingDateTime('2026-06-30T15:59:59.000Z'), '2026-06-30 23:59:59');
+  assertEquals(globalThis.CourseScheduler.displayTime.formatBeijingMinute('2026-07-23T04:06:06.377Z'), '2026-07-23 12:06');
+  assertEquals(globalThis.CourseScheduler.displayTime.formatVersionLabel('V2', '2026-07-23T04:06:06.377Z'), '2026-07-23 12:06（V2）');
+  assertEquals(globalThis.CourseScheduler.displayTime.formatBeijingMinute('2026-07-23T12:06:06+08:00'), '2026-07-23 12:06');
+  assertEquals(globalThis.CourseScheduler.displayTime.formatBeijingMinute('2026-07-23T12:06:06'), '2026-07-23 12:06');
 });
 
 Deno.test('北京时间格式化对空值和非法值安全降级', () => {

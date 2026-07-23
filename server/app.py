@@ -6,6 +6,9 @@ import argparse
 import errno
 import hashlib
 import json
+import os
+import shutil
+import sqlite3
 import sys
 import tempfile
 import uuid
@@ -32,6 +35,7 @@ from .state_store import (
     StateStore,
     StateValidationError,
 )
+from .statistics import StatisticsService
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +49,7 @@ MAX_TEMPLATE_BODY = 16 * 1024 * 1024
 _AUDIT_OBJECT_BY_ACTION = {
     "state_updated": "workspace",
     "state_reset": "workspace",
+    "demo_reset": "workspace",
     "settings_updated": "settings",
     "business_time_updated": "setting",
     "leave_added": "leave",
@@ -82,6 +87,7 @@ _AUDIT_ACTIONS_BY_PATH = {
         "backup_restored",
     },
     "/api/reset": {"state_reset"},
+    "/api/demo/reset": {"demo_reset"},
     "/api/legacy/import/preview": {"legacy_import_preview"},
     "/api/legacy/import/commit": {"legacy_import"},
     "/api/operators": {"operator_registered"},
@@ -124,6 +130,7 @@ class LocalSchedulerServer(ThreadingHTTPServer):
         self.audit_log = AuditLog(database)
         self.backup_manager = PortableBackupManager(database.path)
         self.semester_import = SemesterImportService(database, self.backup_manager)
+        self.statistics = StatisticsService(database)
         super().__init__(address, handler)
 
 
@@ -247,6 +254,14 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
             return True
         if path == "/api/state":
             write_json(self, self.server.state_store.read_snapshot())
+            return True
+        if path == "/api/statistics":
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                filters = {key: values[0] for key, values in query.items() if values and values[0]}
+                write_json(self, self.server.statistics.report(filters))
+            except ValueError as error:
+                write_error(self, HTTPStatus.BAD_REQUEST, "invalid_query", str(error))
             return True
         if path == "/api/export/business":
             snapshot = self.server.state_store.read_snapshot()
@@ -759,6 +774,14 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
                 )
                 write_json(self, result)
                 return
+            if self.command == "POST" and path == "/api/demo/reset":
+                event = self._audit_event(payload, path, action_type="demo_reset", object_type="workspace")
+                result = self.server.state_store.reset_demo_scenario(
+                    self._expected_revision(payload), audit_log=self.server.audit_log,
+                    audit_context=context, audit_event=event,
+                )
+                write_json(self, result)
+                return
             if self.command == "POST" and path == "/api/legacy/import/preview":
                 event = self._audit_event(payload, path, action_type="legacy_import_preview", object_type="legacy_import")
                 text = payload.get("json")
@@ -889,7 +912,31 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
 
 
 def create_server(host: str, port: int, data_dir: Path, root: Path = PROJECT_ROOT) -> LocalSchedulerServer:
-    database = Database(Path(data_dir) / "course_scheduler.sqlite3", root / "data" / "seed.json")
+    data_dir = Path(data_dir)
+    database_path = data_dir / "classswap_demo.sqlite3"
+    # A legacy public demo can be recognized by its own synthetic metadata;
+    # unknown SQLite files are never adopted or moved automatically.
+    if not database_path.exists() and data_dir.exists():
+        candidates = [path for path in data_dir.glob("*.sqlite3") if path != database_path]
+        if len(candidates) == 1:
+            candidate = candidates[0]
+            try:
+                connection = sqlite3.connect("file:" + str(candidate) + "?mode=ro", uri=True)
+                row = connection.execute("SELECT value FROM app_meta WHERE key='seed_version'").fetchone()
+                connection.close()
+            except sqlite3.Error as error:
+                raise DatabaseCompatibilityError("检测到无法确认来源的 SQLite 文件，已拒绝自动迁移。") from error
+            if row and str(row[0]).startswith("classswap-demo"):
+                os.replace(candidate, database_path)
+                for suffix in ("-wal", "-shm"):
+                    old_sidecar = Path(str(candidate) + suffix)
+                    if old_sidecar.exists():
+                        shutil.move(str(old_sidecar), str(Path(str(database_path) + suffix)))
+            else:
+                raise DatabaseCompatibilityError("检测到非 ClassSwap 合成演示 SQLite 文件，已拒绝自动迁移。")
+        elif len(candidates) > 1:
+            raise DatabaseCompatibilityError("检测到多个旧 SQLite 文件，无法安全判断迁移来源。")
+    database = Database(database_path, root / "data" / "seed.json")
     database.initialize()
     state_store = StateStore(database)
     handler = partial(SchedulerHandler, directory=str(root))

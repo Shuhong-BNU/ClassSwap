@@ -54,7 +54,7 @@ class ServerTests(unittest.TestCase):
         health, headers = self._json("/api/health")
         meta, _ = self._json("/api/meta")
         self.assertTrue(health["ok"])
-        self.assertEqual(health["schema_version"], 2)
+        self.assertEqual(health["schema_version"], 3)
         self.assertEqual(health["app_identity"], "classswap-public-demo")
         self.assertEqual(health["environment"], "public-demo")
         self.assertEqual(meta["storage"], "sqlite")

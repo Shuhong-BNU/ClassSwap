@@ -19,7 +19,7 @@ class SemesterImportTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = TemporaryDirectory()
         self.data_dir = Path(self.temporary.name)
-        self.database = Database(self.data_dir / "course_scheduler.sqlite3")
+        self.database = Database(self.data_dir / "classswap_demo.sqlite3")
         self.database.initialize()
         self.service = SemesterImportService(
             self.database, PortableBackupManager(self.database.path)

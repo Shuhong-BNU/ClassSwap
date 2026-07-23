@@ -372,3 +372,25 @@ Deno.test('长教师名和长学科完整显示且课表样式允许换行', asy
     model.hydrate(before);
   }
 });
+
+Deno.test('七天课表统一呈现周末、节假日和调休补课', function () {
+  const before = clone(model.data);
+  try {
+    const records = clone(model.data);
+    records.calendarExceptions = [
+      { date: '2026-01-07', dayType: 'holiday', weekdayOverride: null, description: '合成假期' },
+      { date: '2026-01-10', dayType: 'makeup_workday', weekdayOverride: '星期三', description: '调休补课｜按星期三课表' }
+    ];
+    assert(model.hydrate(records), '校历测试数据装载失败');
+    assertEquals(effective.dateScheduleInfo('2026-01-07').label, '合成假期', '节假日未优先覆盖基础课表');
+    assertEquals(effective.getEffectiveOccurrencesOn('2026-01-07', []).length, 0, '节假日重新出现课程');
+    assertEquals(effective.dateScheduleInfo('2026-01-10').weekday, '星期三', '周末调休未使用 weekday override');
+    assert(effective.getEffectiveOccurrencesOn('2026-01-10', []).length > 0, '周末调休没有按指定课表生成课程');
+    assertEquals(effective.dateScheduleInfo('2026-01-11').label, '周末无课', '普通周末显示错误');
+    app.ui.renderWeeklySchedule('2026-01-05', 'grade', '三年级', []);
+    const table = findTag(elements.weeklyScheduleResult, 'table');
+    assertEquals(table.children[0].children[0].children.length, 8, '周课表不是固定七天列');
+  } finally {
+    model.hydrate(before);
+  }
+});

@@ -54,5 +54,12 @@
     return formatDate(leftDate) === formatDate(rightDate);
   }
 
-  app.dateUtils = { parseDate: parseDate, formatDate: formatDate, weekdayOf: weekdayOf, compareDates: compareDates, addDays: addDays, daysBetween: daysBetween, isWeekend: isWeekend, isSameWeek: isSameWeek };
+  function mondayOf(value) {
+    var date = parseDate(value);
+    if (!date) { return null; }
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+    return formatDate(date);
+  }
+
+  app.dateUtils = { parseDate: parseDate, formatDate: formatDate, weekdayOf: weekdayOf, compareDates: compareDates, addDays: addDays, daysBetween: daysBetween, isWeekend: isWeekend, isSameWeek: isSameWeek, mondayOf: mondayOf };
 }(window.CourseScheduler));

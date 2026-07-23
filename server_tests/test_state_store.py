@@ -25,7 +25,7 @@ class StateStoreTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.database = Database(
-            Path(self.temporary.name) / "course_scheduler.sqlite3",
+            Path(self.temporary.name) / "classswap_demo.sqlite3",
             ROOT / "data" / "seed.json",
         )
         self.database.initialize()

@@ -301,9 +301,19 @@ CREATE UNIQUE INDEX schedule_version_moves_target_slot
 ON schedule_version_moves(version_id, to_date, to_period);
 """
 
+# Public demo only: this adds descriptive classification to leave facts.  It
+# deliberately does not include the private deployment's semester lifecycle.
+MIGRATION_003 = """
+ALTER TABLE leave_items ADD COLUMN leave_type TEXT NOT NULL DEFAULT 'unclassified'
+    CHECK (leave_type IN ('personal', 'official', 'unclassified'));
+ALTER TABLE leave_items ADD COLUMN reason_code TEXT NOT NULL DEFAULT '';
+CREATE INDEX leave_items_classification ON leave_items(leave_type, reason_code);
+"""
+
 MIGRATIONS: Sequence[tuple[int, str]] = (
     (1, MIGRATION_001),
     (2, MIGRATION_002),
+    (3, MIGRATION_003),
 )
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1][0]
 

@@ -108,8 +108,12 @@
 
   app.apiClient = {
     getState: function () { return request('/api/state'); },
+    getStatistics: function (filters) {
+      return request('/api/statistics?' + new URLSearchParams(filters || {}).toString());
+    },
     saveState: function (payload) { return request('/api/state', jsonOptions('PUT', payload)); },
     reset: function (expectedRevision, audit) { return request('/api/reset', jsonOptions('POST', { expected_revision: expectedRevision, audit: audit })); },
+    resetDemo: function (expectedRevision) { return request('/api/demo/reset', jsonOptions('POST', { expected_revision: expectedRevision, audit: { action_type: 'demo_reset', object_type: 'workspace', change_summary: '恢复合成公开演示现场' } })); },
     exportBusiness: function () { return request('/api/export/business'); },
     previewLegacy: function (text) { return request('/api/legacy/import/preview', jsonOptions('POST', { json: text })); },
     commitLegacy: function (text, expectedRevision, confirmOverwrite) {

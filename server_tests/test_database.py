@@ -21,7 +21,7 @@ class DatabaseTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.path = Path(self.temporary.name) / "nested" / "course_scheduler.sqlite3"
+        self.path = Path(self.temporary.name) / "nested" / "classswap_demo.sqlite3"
         self.database = Database(self.path, ROOT / "data" / "seed.json")
 
     def test_first_start_initializes_schema_and_seed(self) -> None:

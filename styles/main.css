@@ -48,7 +48,9 @@ input:focus, select:focus { outline: 3px solid rgba(23,105,170,.16); border-colo
 .plan-heading, .history-heading { color: #263746; font-weight: 800; }.plan-sequence { margin: 8px 0; color: #405363; font-size: .85rem; }
 .move-list { display: grid; gap: 6px; margin: 9px 0; padding-left: 20px; }.move-item, .move-list li { color: #394b59; font-size: .86rem; }
 .schedule-result { margin-top: 18px; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }.schedule-result h3 { padding: 13px 15px; border-bottom: 1px solid var(--line); background: #f7f9fa; }
-.schedule-table { width: 100%; min-width: 880px; border-collapse: collapse; table-layout: fixed; }
+.schedule-table { width: 100%; min-width: 1060px; border-collapse: collapse; table-layout: fixed; }
+.schedule-table .weekend-header { background: #f4f6f5; }
+.schedule-table .calendar-status-cell { color: #66736e; background: #f7f8f7; font-weight: 600; }
 .schedule-table th, .schedule-table td { padding: 11px 8px; border-right: 1px solid #e0e6ea; border-bottom: 1px solid #e0e6ea; text-align: center; vertical-align: middle; }
 .schedule-table th { background: #eef3f6; color: #304454; }
 .schedule-table th:first-child, .schedule-table td:first-child { width: 150px; }

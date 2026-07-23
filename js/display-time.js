@@ -5,18 +5,25 @@
 
   function invalidValue() { return '时间未知'; }
 
+  function localParts(timestamp) {
+    if (typeof timestamp !== 'string') { return null; }
+    var match = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(timestamp);
+    return match ? { year: match[1], month: match[2], day: match[3], hour: match[4], minute: match[5], second: match[6] || '00' } : null;
+  }
+
   function toDate(timestamp) {
-    if (timestamp instanceof Date) {
-      return Number.isNaN(timestamp.getTime()) ? null : new Date(timestamp.getTime());
-    }
+    if (timestamp instanceof Date) { return Number.isNaN(timestamp.getTime()) ? null : new Date(timestamp.getTime()); }
     if (typeof timestamp !== 'string' && typeof timestamp !== 'number') { return null; }
+    if (typeof timestamp === 'string' && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) { return null; }
     var date = new Date(timestamp);
     return Number.isNaN(date.getTime()) ? null : date;
   }
 
-  function formatBeijingDateTime(timestamp) {
+  function formatParts(timestamp) {
+    var local = localParts(timestamp);
+    if (local) { return local; }
     var date = toDate(timestamp);
-    if (!date) { return invalidValue(); }
+    if (!date) { return null; }
     try {
       var parts = new Intl.DateTimeFormat('zh-CN', {
         timeZone: 'Asia/Shanghai',
@@ -26,14 +33,34 @@
       var values = {};
       parts.forEach(function (part) { values[part.type] = part.value; });
       if (values.year && values.month && values.day && values.hour && values.minute && values.second) {
-        return values.year + '-' + values.month + '-' + values.day + ' ' + values.hour + ':' + values.minute + ':' + values.second;
+        return values;
       }
     } catch (_error) {
       // Older runtimes can still safely format a UTC instant by applying UTC+08:00.
     }
     var beijing = new Date(date.getTime() + 8 * 60 * 60 * 1000);
-    return beijing.getUTCFullYear() + '-' + pad(beijing.getUTCMonth() + 1) + '-' + pad(beijing.getUTCDate()) + ' ' + pad(beijing.getUTCHours()) + ':' + pad(beijing.getUTCMinutes()) + ':' + pad(beijing.getUTCSeconds());
+    return { year: String(beijing.getUTCFullYear()), month: pad(beijing.getUTCMonth() + 1), day: pad(beijing.getUTCDate()), hour: pad(beijing.getUTCHours()), minute: pad(beijing.getUTCMinutes()), second: pad(beijing.getUTCSeconds()) };
   }
 
-  app.displayTime = { formatBeijingDateTime: formatBeijingDateTime };
+  function formatBeijingMinute(timestamp) {
+    var parts = formatParts(timestamp);
+    return parts ? parts.year + '-' + parts.month + '-' + parts.day + ' ' + parts.hour + ':' + parts.minute : invalidValue();
+  }
+
+  function formatBeijingDateTime(timestamp) {
+    var parts = formatParts(timestamp);
+    return parts ? formatBeijingMinute(timestamp) + ':' + parts.second : invalidValue();
+  }
+
+  function formatBeijingAuditTime(timestamp) {
+    var value = formatBeijingDateTime(timestamp);
+    return value === invalidValue() ? value : value + '（北京时间）';
+  }
+
+  function formatVersionLabel(versionNumber, timestamp) {
+    var minute = formatBeijingMinute(timestamp);
+    return minute === invalidValue() ? String(versionNumber || '版本未知') : minute + '（' + String(versionNumber || '版本未知') + '）';
+  }
+
+  app.displayTime = { formatBeijingMinute: formatBeijingMinute, formatBeijingDateTime: formatBeijingDateTime, formatBeijingAuditTime: formatBeijingAuditTime, formatVersionLabel: formatVersionLabel };
 }(window.CourseScheduler));

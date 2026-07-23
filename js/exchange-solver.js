@@ -28,7 +28,7 @@
     var range = effective.getOccurrencesInRange({ date: input.startDate, period: input.startPeriod }, { date: input.endDate, period: input.endPeriod }, moves);
     var affected = range.occurrences.filter(function (item) { return item.teacher === input.teacher; });
     if (!affected.length) { return { valid: false, message: '请假范围内没有实际课程。' }; }
-    return { valid: true, leaveRequest: { id: input.id || 'leave-' + Date.now(), teacher: input.teacher, startDate: input.startDate, startPeriod: input.startPeriod, endDate: input.endDate, endPeriod: input.endPeriod, reason: input.reason || '', notes: input.notes || '', affectedOccurrenceIds: affected.map(function (item) { return item.occurrenceId; }), createdAt: input.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() }, affected: affected };
+    return { valid: true, leaveRequest: { id: input.id || 'leave-' + Date.now(), teacher: input.teacher, startDate: input.startDate, startPeriod: input.startPeriod, endDate: input.endDate, endPeriod: input.endPeriod, leaveType: input.leaveType || 'personal', reasonCode: input.reasonCode || 'other', reason: input.reason || '', notes: input.notes || '', affectedOccurrenceIds: affected.map(function (item) { return item.occurrenceId; }), createdAt: input.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() }, affected: affected };
   }
 
   function maxConsecutive(teacher, date, moves) {

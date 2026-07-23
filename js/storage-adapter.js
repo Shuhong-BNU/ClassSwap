@@ -158,6 +158,11 @@
     try { return normalizeSnapshot(await app.apiClient.reset(revision, audit)); } catch (error) { return failure(error); }
   }
 
+  async function resetDemo() {
+    if (!shared) { return failure(new Error('合成演示现场需要公开本地服务。')); }
+    try { return normalizeSnapshot(await app.apiClient.resetDemo(revision)); } catch (error) { return failure(error); }
+  }
+
   async function registerSession() {
     if (!shared) { return null; }
     return app.apiClient.registerSession();
@@ -226,6 +231,11 @@
     try { return normalizeSnapshot(await app.apiClient.activateSemester(semesterId, revision)); } catch (error) { return failure(error); }
   }
 
+  async function getStatistics(filters) {
+    if (!shared) { return sharedOnlyError(); }
+    try { return await app.apiClient.getStatistics(filters); } catch (error) { return failure(error); }
+  }
+
   app.storageAdapter = {
     isShared: shared,
     load: load,
@@ -235,6 +245,7 @@
     previewImport: previewImport,
     importJson: importJson,
     reset: reset,
+    resetDemo: resetDemo,
     registerSession: registerSession,
     listAudit: listAudit,
     exportPortable: exportPortable,
@@ -247,6 +258,7 @@
     previewSemesterImport: previewSemesterImport,
     commitSemesterImport: commitSemesterImport,
     activateSemester: activateSemester,
+    getStatistics: getStatistics,
     getRevision: function () { return revision; }
   };
 }(window.CourseScheduler));

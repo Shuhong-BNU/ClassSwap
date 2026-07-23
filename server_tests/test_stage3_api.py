@@ -289,7 +289,7 @@ class Stage3ApiTests(unittest.TestCase):
             self.assertIn("manifest.json", archive.namelist())
             self.assertIn("course-scheduler.sqlite3", archive.namelist())
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
-        self.assertEqual(manifest["schema_version"], 2)
+        self.assertEqual(manifest["schema_version"], 3)
         self.assertEqual(
             manifest["format"],
             "classswap-backup",
@@ -353,7 +353,7 @@ class Stage3ApiTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNotNone(automatic_record)
         self.assertEqual(automatic_record["reason"], "before_restore")
-        self.assertEqual(automatic_record["schema_version"], 2)
+        self.assertEqual(automatic_record["schema_version"], 3)
         automatic_path = self.data_dir / automatic_record["filename"]
         self.assertTrue(automatic_path.is_file())
         self.assertTrue(zipfile.is_zipfile(automatic_path))

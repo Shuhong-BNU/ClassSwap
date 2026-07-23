@@ -400,6 +400,9 @@ class StateStore:
                 "createdAt": row["created_at_utc"],
                 "updatedAt": row["updated_at_utc"] or row["created_at_utc"],
             }
+            if "leave_type" in row.keys() and (row["leave_type"] != "unclassified" or row["reason_code"]):
+                request["leaveType"] = row["leave_type"]
+                request["reasonCode"] = row["reason_code"]
             leave_requests.append(request)
             affected_by_leave[request["id"]] = _json_load(row["affected_json"], [])
             if row["batch_status"] == "pending":
@@ -626,6 +629,14 @@ class StateStore:
                 leave.get("affectedOccurrenceIds", []),
                 "leave.affectedOccurrenceIds",
             )
+            leave_type = leave.get("leaveType", "unclassified")
+            reason_code = leave.get("reasonCode", "")
+            if leave_type not in {"personal", "official", "unclassified"} or not isinstance(reason_code, str):
+                raise StateValidationError("请假性质或原因代码无效。")
+            if leave_type == "personal" and reason_code not in {"sick", "personal", "other"}:
+                raise StateValidationError("因私请假必须选择有效原因。")
+            if leave_type == "official" and reason_code not in {"business_trip", "training", "team_competition", "teaching_research", "other"}:
+                raise StateValidationError("因公请假必须选择有效原因。")
 
         active_leave_ids: set[str] = set()
         for entry in active_leave_batch:
@@ -1044,8 +1055,8 @@ class StateStore:
                     start_datetime, end_datetime, status, reason, notes,
                     created_at_utc, start_date, start_period, end_date, end_period,
                     affected_occurrence_ids_json, affected_json, updated_at_utc,
-                    client_order
-                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    client_order, leave_type, reason_code
+                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     leave["id"],
@@ -1065,6 +1076,8 @@ class StateStore:
                     _json_dump(entry.get("affected", []) if entry else []),
                     leave.get("updatedAt") or leave.get("createdAt") or timestamp,
                     leave_order,
+                    leave.get("leaveType", "unclassified"),
+                    leave.get("reasonCode", ""),
                 ),
             )
 
@@ -1303,6 +1316,50 @@ class StateStore:
             audit_context=audit_context,
             audit_event=audit_event,
         )
+
+    def reset_demo_scenario(
+        self,
+        expected_revision: int,
+        *,
+        audit_log: AuditLog | None = None,
+        audit_context: AuditContext | None = None,
+        audit_event: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Restore a deterministic, anonymous demonstration state."""
+        seed = json.loads(self.database.seed_path.read_text(encoding="utf-8"))
+        at = "2026-01-02T01:10:00Z"
+        move_one = {"occurrenceId": "demo-course-001@2026-01-05", "baseCourseId": "demo-course-001", "teacher": "teacher-02", "subject": "语文", "grade": "三年级", "fromDate": "2026-01-05", "fromPeriod": "第一节", "toDate": "2026-01-06", "toPeriod": "第一节"}
+        move_two = {"occurrenceId": "demo-course-006@2026-01-06", "baseCourseId": "demo-course-006", "teacher": "teacher-02", "subject": "美术", "grade": "三年级", "fromDate": "2026-01-06", "fromPeriod": "第一节", "toDate": "2026-01-05", "toPeriod": "第一节"}
+        move_three = {"occurrenceId": "demo-course-011@2026-01-07", "baseCourseId": "demo-course-011", "teacher": "teacher-03", "subject": "地理", "grade": "三年级", "fromDate": "2026-01-07", "fromPeriod": "第一节", "toDate": "2026-01-08", "toPeriod": "第一节"}
+        leaves = [
+            {"id": "demo-leave-personal", "teacher": "teacher-01", "startDate": "2026-01-05", "startPeriod": "第一节", "endDate": "2026-01-05", "endPeriod": "第一节", "leaveType": "personal", "reasonCode": "sick", "reason": "病假", "notes": "合成演示记录", "affectedOccurrenceIds": [move_one["occurrenceId"]], "createdAt": at, "updatedAt": at},
+            {"id": "demo-leave-official", "teacher": "teacher-02", "startDate": "2026-01-06", "startPeriod": "第一节", "endDate": "2026-01-06", "endPeriod": "第一节", "leaveType": "official", "reasonCode": "training", "reason": "培训", "notes": "合成演示记录", "affectedOccurrenceIds": [move_two["occurrenceId"]], "createdAt": at, "updatedAt": at},
+            {"id": "demo-leave-partial", "teacher": "teacher-03", "startDate": "2026-01-07", "startPeriod": "第一节", "endDate": "2026-01-07", "endPeriod": "第二节", "leaveType": "official", "reasonCode": "team_competition", "reason": "比赛带队", "notes": "合成演示记录", "affectedOccurrenceIds": [move_three["occurrenceId"], "demo-course-012@2026-01-07"], "createdAt": at, "updatedAt": at},
+            {"id": "demo-leave-draft", "teacher": "teacher-04", "startDate": "2026-01-08", "startPeriod": "第一节", "endDate": "2026-01-08", "endPeriod": "第一节", "leaveType": "personal", "reasonCode": "personal", "reason": "事假", "notes": "合成草稿案例", "affectedOccurrenceIds": ["demo-course-016@2026-01-08"], "createdAt": at, "updatedAt": at},
+        ]
+        state = {
+            "schemaVersion": 1, "leaveRequests": leaves, "teachers": seed["teachers"],
+            "businessTime": {"mode": "manual", "manualDate": "2026-01-02", "manualTime": "09:10"},
+            "drafts": [{"id": "demo-draft", "status": "draft", "leaveRequestIds": ["demo-leave-draft"], "moves": [], "unresolvedOccurrenceIds": ["demo-course-016@2026-01-08"], "scoreSummary": {"covered": 0}, "reason": "演示草稿", "notes": "尚未确认", "createdAt": at, "updatedAt": at}],
+            "confirmedPlans": [{"id": "demo-confirmed-v1", "versionNumber": "V1", "moves": [move_one, move_two], "reverted": True}, {"id": "demo-confirmed-v3", "versionNumber": "V3", "moves": [move_one, move_three], "reverted": False}],
+            "versions": [
+                {"versionNumber": "V1", "timestamp": "2026-01-02T01:10:00Z", "actionType": "confirm", "sourceDraftId": "demo-source", "leaveRequests": ["demo-leave-personal", "demo-leave-official"], "moves": [move_one, move_two], "reason": "合成确定方案", "notes": "", "stateSnapshot": {"activeMoves": [move_one, move_two]}},
+                {"versionNumber": "V2", "timestamp": "2026-01-02T01:20:00Z", "actionType": "revert", "sourceDraftId": None, "revertedVersion": "V1", "leaveRequests": [], "moves": [], "reason": "合成撤销", "notes": "", "stateSnapshot": {"activeMoves": []}},
+                {"versionNumber": "V3", "timestamp": "2026-01-02T01:30:00Z", "actionType": "confirm", "sourceDraftId": "demo-source-2", "leaveRequests": ["demo-leave-personal", "demo-leave-partial"], "moves": [move_one, move_three], "reason": "合成当前有效方案", "notes": "", "stateSnapshot": {"activeMoves": [move_one, move_three]}},
+            ],
+        }
+        result = self.write_state(expected_revision, state, [], [], allow_history_rewrite=True, prune_omitted_teachers=True, audit_log=audit_log, audit_context=audit_context, audit_event=audit_event)
+        with self.database.transaction() as connection:
+            semester_id = connection.execute("SELECT semester_id FROM semesters WHERE is_active=1").fetchone()[0]
+            connection.execute("DELETE FROM calendar_exceptions WHERE semester_id=?", (semester_id,))
+            connection.executemany("INSERT INTO calendar_exceptions(semester_id, date, day_type, weekday_override, description, notes) VALUES (?, ?, ?, ?, ?, '')", [
+                (semester_id, "2026-01-01", "holiday", None, "元旦假期"),
+                (semester_id, "2026-01-03", "no_class", None, "周末无课"),
+                (semester_id, "2026-01-04", "makeup_workday", "星期五", "调休补课｜按星期五课表"),
+                (semester_id, "2026-01-09", "exam", None, "考试安排"),
+                (semester_id, "2026-01-10", "school_event", None, "校园活动"),
+            ])
+        return self.read_snapshot()
 
     def preview_legacy_import(self, text: str) -> dict[str, Any]:
         try:

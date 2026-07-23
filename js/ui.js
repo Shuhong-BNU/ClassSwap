@@ -155,7 +155,6 @@
     if (!container) { return; }
     container.innerHTML = '';
     var monday = mondayOf(date);
-    if (!effective.isDateInTerm(monday)) { container.textContent = '请选择学期内的周一至周五日期。'; return; }
     var title = document.createElement('h3');
     var targetName = mode === 'teacher' ? teacherName(target) : target;
     title.textContent = monday + ' 这一周 · ' + (mode === 'grade' ? '年级：' : '教师：') + (targetName || '未选择');
@@ -165,9 +164,12 @@
     var head = document.createElement('thead');
     var headerRow = document.createElement('tr');
     appendCell(headerRow, '节次 / 时间', 'th');
-    data.weekdays.forEach(function (weekday, index) {
-      var cell = appendCell(headerRow, weekday + '<br>' + dates.addDays(monday, index), 'th');
-      cell.innerHTML = weekday + '<br>' + dates.addDays(monday, index);
+    var week = [0, 1, 2, 3, 4, 5, 6].map(function (index) { return dates.addDays(monday, index); });
+    week.forEach(function (currentDate) {
+      var info = effective.dateScheduleInfo(currentDate);
+      var cell = appendCell(headerRow, app.dateUtils.weekdayOf(currentDate) + '<br>' + currentDate, 'th');
+      cell.innerHTML = app.dateUtils.weekdayOf(currentDate) + '<br>' + currentDate + (info.label ? '<br><small>' + info.label + '</small>' : '');
+      if (app.dateUtils.isWeekend(currentDate)) { cell.className = 'weekend-header'; }
     });
     head.appendChild(headerRow);
     table.appendChild(head);
@@ -175,9 +177,14 @@
     data.periods.forEach(function (period) {
       var row = document.createElement('tr');
       appendCell(row, period.name + ' ' + period.startTime + '-' + period.endTime, 'td').className = 'time-cell';
-      data.weekdays.forEach(function (weekday, index) {
-        var currentDate = dates.addDays(monday, index);
+      week.forEach(function (currentDate) {
         var cell = appendCell(row, '', 'td');
+        var info = effective.dateScheduleInfo(currentDate);
+        if (!info.isInstructional) {
+          if (period === data.periods[0]) { cell.textContent = info.label || '不排课'; cell.className = 'calendar-status-cell'; }
+          else { cell.className = 'calendar-status-cell'; }
+          return;
+        }
         var projection = mode === 'grade' ? effective.getGradeSlotProjection(target, currentDate, period.id, moves) : effective.getTeacherSlotProjection(target, currentDate, period.id, moves);
         renderScheduleProjection(cell, projection, mode, period);
       });
