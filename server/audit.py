@@ -95,7 +95,7 @@ def _display_time(server_time_utc: str) -> str:
     parsed = datetime.fromisoformat(server_time_utc.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise AuditValidationError("审计时间必须包含 UTC 时区。")
-    return parsed.astimezone(_DISPLAY_ZONE).isoformat()
+    return parsed.astimezone(_DISPLAY_ZONE).strftime("%Y-%m-%d %H:%M:%S（北京时间）")
 
 
 @dataclass(frozen=True)

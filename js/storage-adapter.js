@@ -15,14 +15,14 @@
       invalid.code = 'invalid_response';
       throw invalid;
     }
-    var normalized = {
+    var normalized = Object.assign({}, snapshot, {
       ok: true,
       data_revision: snapshot.data_revision,
       state: clone(snapshot.state),
       model_data: clone(snapshot.model_data),
       active_leave_batch: clone(snapshot.active_leave_batch),
       generated_plans: clone(snapshot.generated_plans)
-    };
+    });
     revision = snapshot.data_revision;
     return normalized;
   }
@@ -226,6 +226,40 @@
     try { return normalizeSnapshot(await app.apiClient.activateSemester(semesterId, revision)); } catch (error) { return failure(error); }
   }
 
+  async function semesterActivationStatus() {
+    if (!shared) { return { ok: true, activation: null }; }
+    try { return await app.apiClient.getSemesterActivationStatus(); } catch (error) { return failure(error); }
+  }
+
+  async function rollbackSemesterActivation(activationId) {
+    if (!shared) { return sharedOnlyError(); }
+    try { return normalizeSnapshot(await app.apiClient.rollbackSemesterActivation(activationId, revision)); } catch (error) { return failure(error); }
+  }
+
+  async function deleteSemester(semesterId, confirmationSemesterId) {
+    if (!shared) { return sharedOnlyError(); }
+    try {
+      var result = await app.apiClient.deleteSemester(semesterId, confirmationSemesterId, revision);
+      revision = result.data_revision;
+      return result;
+    } catch (error) { return failure(error); }
+  }
+
+  async function resetPublicDemoBaseline() {
+    if (!shared) { return sharedOnlyError(); }
+    try { return await app.apiClient.resetPublicDemoBaseline(); } catch (error) { return failure(error); }
+  }
+
+  async function resetPublicDemoScene() {
+    if (!shared) { return sharedOnlyError(); }
+    try { return await app.apiClient.resetPublicDemoScene(); } catch (error) { return failure(error); }
+  }
+
+  async function getStatistics(filters) {
+    if (!shared) { return sharedOnlyError(); }
+    try { return await app.apiClient.getStatistics(filters); } catch (error) { return failure(error); }
+  }
+
   app.storageAdapter = {
     isShared: shared,
     load: load,
@@ -247,6 +281,12 @@
     previewSemesterImport: previewSemesterImport,
     commitSemesterImport: commitSemesterImport,
     activateSemester: activateSemester,
+    semesterActivationStatus: semesterActivationStatus,
+    rollbackSemesterActivation: rollbackSemesterActivation,
+    deleteSemester: deleteSemester,
+    resetPublicDemoBaseline: resetPublicDemoBaseline,
+    resetPublicDemoScene: resetPublicDemoScene,
+    getStatistics: getStatistics,
     getRevision: function () { return revision; }
   };
 }(window.CourseScheduler));

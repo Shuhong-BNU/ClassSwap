@@ -5,6 +5,10 @@
 
   function systemValue(now) {
     var date = now || new Date();
+    var formatted = app.displayTime && app.displayTime.formatBeijingMinute(date);
+    if (formatted && formatted !== '时间未知') {
+      return { mode: 'system', date: formatted.slice(0, 10), time: formatted.slice(11), warning: false };
+    }
     return {
       mode: 'system',
       date: date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()),

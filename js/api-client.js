@@ -3,6 +3,8 @@
 
   function requestHeaders(options) {
     var headers = Object.assign({}, (options && options.headers) || {});
+    var identity = app.runtimeIdentity && app.runtimeIdentity.appIdentity;
+    if (identity) { headers['X-App-Identity'] = identity; }
     var context = app.sessionContext && app.sessionContext.buildRequestContext();
     if (!context) { return headers; }
     headers['X-Request-Id'] = context.request_id;
@@ -66,7 +68,7 @@
     var match = disposition.match(/filename="([^"]+)"/i);
     return {
       blob: await response.blob(),
-      filename: match ? match[1] : 'classswap-backup.zip'
+      filename: match ? match[1] : 'classswap-public-demo-backup.zip'
     };
   }
 
@@ -127,6 +129,10 @@
       var query = new URLSearchParams(Object.assign({ limit: limit || 100, offset: offset || 0 }, filters || {}));
       return request('/api/audit?' + query.toString());
     },
+    getStatistics: function (filters) {
+      var query = new URLSearchParams(filters || {});
+      return request('/api/statistics?' + query.toString());
+    },
     exportPortable: function () {
       return requestDownload('/api/backups/export', jsonOptions('POST', { reason: 'manual_export' }));
     },
@@ -171,6 +177,28 @@
         semester_id: semesterId,
         expected_revision: expectedRevision
       }));
+    },
+    getSemesterActivationStatus: function () {
+      return request('/api/semester-import/activation-status');
+    },
+    rollbackSemesterActivation: function (activationId, expectedRevision) {
+      return request('/api/semester-import/rollback-activation', jsonOptions('POST', {
+        activation_id: activationId,
+        expected_revision: expectedRevision
+      }));
+    },
+    deleteSemester: function (semesterId, confirmationSemesterId, expectedRevision) {
+      return request('/api/semester-import/delete', jsonOptions('POST', {
+        semester_id: semesterId,
+        confirmation_semester_id: confirmationSemesterId,
+        expected_revision: expectedRevision
+      }));
+    },
+    resetPublicDemoBaseline: function () {
+      return request('/api/public-demo/reset-baseline', jsonOptions('POST', { confirm_reset: true }));
+    },
+    resetPublicDemoScene: function () {
+      return request('/api/public-demo/reset-demo', jsonOptions('POST', { confirm_reset: true }));
     }
   };
 }(window.CourseScheduler));

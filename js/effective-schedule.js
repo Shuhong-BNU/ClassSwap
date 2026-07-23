@@ -16,13 +16,43 @@
     return (data.calendarExceptions || []).find(function (item) { return item.date === date; }) || null;
   }
 
-  function instructionalWeekday(date) {
-    if (!isDateInTerm(date)) { return null; }
+  function dateScheduleInfo(date) {
     var exception = calendarException(date);
-    if (exception && ['holiday', 'no_class', 'exam', 'school_event'].indexOf(exception.dayType) !== -1) { return null; }
-    if (exception && exception.weekdayOverride) { return exception.weekdayOverride; }
-    if (dateUtils.isWeekend(date)) { return null; }
-    return dateUtils.weekdayOf(date);
+    var info = {
+      date: date,
+      exception: exception,
+      isInTerm: isDateInTerm(date),
+      isInstructional: false,
+      weekday: null,
+      label: '',
+      isMakeupWorkday: Boolean(exception && exception.dayType === 'makeup_workday'),
+      isCalendarClosure: Boolean(exception && ['holiday', 'no_class', 'exam', 'school_event'].indexOf(exception.dayType) !== -1)
+    };
+    if (!info.isInTerm) {
+      info.label = '非本学期';
+      return info;
+    }
+    if (info.isCalendarClosure) {
+      info.label = exception.description || exception.dayType;
+      return info;
+    }
+    if (exception && exception.weekdayOverride) {
+      info.isInstructional = true;
+      info.weekday = exception.weekdayOverride;
+      info.label = exception.description || ('调休补课｜按' + exception.weekdayOverride + '课表');
+      return info;
+    }
+    if (dateUtils.isWeekend(date)) {
+      info.label = '周末无课';
+      return info;
+    }
+    info.isInstructional = true;
+    info.weekday = dateUtils.weekdayOf(date);
+    return info;
+  }
+
+  function instructionalWeekday(date) {
+    return dateScheduleInfo(date).weekday;
   }
 
   function isInstructionalDate(date) {
@@ -74,6 +104,15 @@
     return (moves || []).filter(function (move) { return latest[move.occurrenceId] === move; });
   }
 
+  function applicableMoves(moves) {
+    return finalMoves(moves).filter(function (move) { return isInstructionalDate(move.toDate); });
+  }
+
+  function calendarMoveConflictsOn(date, moves) {
+    if (isInstructionalDate(date)) { return []; }
+    return finalMoves(moves).filter(function (move) { return move.toDate === date; });
+  }
+
   function occurrenceOrigin(occurrence) {
     if (!occurrence || !occurrence.occurrenceId) { return null; }
     var separator = occurrence.occurrenceId.lastIndexOf('@');
@@ -113,8 +152,8 @@
   }
 
   function getEffectiveOccurrencesOn(date, moves) {
-    var allMoves = moves || [];
-    var appliedMoves = finalMoves(allMoves);
+    if (!isInstructionalDate(date)) { return []; }
+    var appliedMoves = applicableMoves(moves || []);
     var result = baseOccurrencesOn(date).filter(function (occurrence) {
       return !appliedMoves.some(function (move) { return move.occurrenceId === occurrence.occurrenceId; });
     });
@@ -128,7 +167,7 @@
     var parts = occurrenceId.split('@');
     var baseCourse = data.courses.find(function (course) { return course.id === parts[0]; });
     if (!baseCourse || !parts[1]) { return null; }
-    var moved = finalMoves(moves).find(function (move) { return move.occurrenceId === occurrenceId; });
+    var moved = applicableMoves(moves).find(function (move) { return move.occurrenceId === occurrenceId; });
     return {
       occurrenceId: occurrenceId, baseCourseId: baseCourse.id, date: moved ? moved.toDate : parts[1], weekday: instructionalWeekday(moved ? moved.toDate : parts[1]), period: moved ? moved.toPeriod : baseCourse.period,
       teacher: baseCourse.teacher, subject: baseCourse.subject, grade: baseCourse.grade
@@ -152,7 +191,7 @@
       return { status: 'blocked', actual: null, original: null, label: blockedSlotInfo(date, period, planned && planned.grade).label };
     }
 
-    var appliedMoves = finalMoves(moves);
+    var appliedMoves = applicableMoves(moves);
     var original = baseOccurrencesOn(date).find(function (occurrence) {
       return occurrence.teacher === teacherId && occurrence.period === period;
     }) || null;
@@ -227,5 +266,5 @@
     return { valid: true, occurrences: occurrences };
   }
 
-  app.effectiveSchedule = { isDateInTerm: isDateInTerm, periodIndex: periodIndex, calendarException: calendarException, instructionalWeekday: instructionalWeekday, isInstructionalDate: isInstructionalDate, blockedSlotInfo: blockedSlotInfo, isBlockedSlot: isBlockedSlot, validateDatedRange: validateDatedRange, baseOccurrencesOn: baseOccurrencesOn, getEffectiveOccurrencesOn: getEffectiveOccurrencesOn, getOccurrence: getOccurrence, getTeacherOccurrences: getTeacherOccurrences, getGradeOccurrences: getGradeOccurrences, getTeacherSlotProjection: getTeacherSlotProjection, getGradeSlotProjection: getGradeSlotProjection, getOccurrenceAt: getOccurrenceAt, isTeacherFreeAt: isTeacherFreeAt, getOccurrencesInRange: getOccurrencesInRange };
+  app.effectiveSchedule = { isDateInTerm: isDateInTerm, periodIndex: periodIndex, calendarException: calendarException, dateScheduleInfo: dateScheduleInfo, instructionalWeekday: instructionalWeekday, isInstructionalDate: isInstructionalDate, blockedSlotInfo: blockedSlotInfo, isBlockedSlot: isBlockedSlot, validateDatedRange: validateDatedRange, baseOccurrencesOn: baseOccurrencesOn, applicableMoves: applicableMoves, calendarMoveConflictsOn: calendarMoveConflictsOn, getEffectiveOccurrencesOn: getEffectiveOccurrencesOn, getOccurrence: getOccurrence, getTeacherOccurrences: getTeacherOccurrences, getGradeOccurrences: getGradeOccurrences, getTeacherSlotProjection: getTeacherSlotProjection, getGradeSlotProjection: getGradeSlotProjection, getOccurrenceAt: getOccurrenceAt, isTeacherFreeAt: isTeacherFreeAt, getOccurrencesInRange: getOccurrencesInRange };
 }(window.CourseScheduler));

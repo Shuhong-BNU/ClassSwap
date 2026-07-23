@@ -221,34 +221,341 @@ class SemesterImportService:
         }
 
     def activate(self, semester_id: str, expected_revision: int) -> dict:
-        with self.database.transaction() as connection:
-            self._check_revision(connection, expected_revision)
-            semester = connection.execute(
-                "SELECT semester_id FROM semesters WHERE semester_id=?", (semester_id,)
-            ).fetchone()
-            if not semester:
-                raise StateValidationError("要激活的学期不存在。")
-            connection.execute("UPDATE semesters SET is_active=0 WHERE is_active=1")
-            connection.execute("UPDATE semesters SET is_active=1 WHERE semester_id=?", (semester_id,))
-            if not connection.execute(
-                "SELECT 1 FROM schedule_versions WHERE semester_id=?", (semester_id,)
-            ).fetchone():
-                connection.execute(
-                    """
-                    INSERT INTO schedule_versions(
-                        version_id, semester_id, version_number, action_type,
-                        reason, notes, state_snapshot_json, created_at_utc
-                    ) VALUES (?, ?, 'V1', 'initial', '新学期激活', '', '{}', ?)
-                    """,
-                    ("version-" + uuid.uuid4().hex, semester_id, utc_now()),
-                )
-            next_revision = expected_revision + 1
-            connection.execute(
-                "UPDATE app_meta SET value=?, updated_at_utc=? WHERE key='data_revision'",
-                (str(next_revision), utc_now()),
+        activation_id = "semester-activation-" + uuid.uuid4().hex
+        with self.database.exclusive():
+            backup_id, backup_path, manifest, package_hash = self._export_before_operation(
+                expected_revision, "before_semester_activation"
             )
+            try:
+                with self.database.transaction() as connection:
+                    self._check_revision(connection, expected_revision)
+                    target = connection.execute(
+                        "SELECT semester_id, semester_name FROM semesters WHERE semester_id=?", (semester_id,)
+                    ).fetchone()
+                    if not target:
+                        raise StateValidationError("要激活的学期不存在。")
+                    previous = connection.execute(
+                        "SELECT semester_id, semester_name FROM semesters WHERE is_active=1"
+                    ).fetchone()
+                    if previous and previous["semester_id"] == semester_id:
+                        raise StateValidationError("目标学期已经是当前活动学期。")
+                    timestamp = utc_now()
+                    connection.execute("UPDATE semesters SET is_active=0 WHERE is_active=1")
+                    connection.execute("UPDATE semesters SET is_active=1 WHERE semester_id=?", (semester_id,))
+                    if not connection.execute(
+                        "SELECT 1 FROM schedule_versions WHERE semester_id=?", (semester_id,)
+                    ).fetchone():
+                        connection.execute(
+                            """
+                            INSERT INTO schedule_versions(
+                                version_id, semester_id, version_number, action_type,
+                                reason, notes, state_snapshot_json, created_at_utc
+                            ) VALUES (?, ?, 'V1', 'initial', '新学期激活', '', '{}', ?)
+                            """,
+                            ("version-" + uuid.uuid4().hex, semester_id, timestamp),
+                        )
+                    next_revision = expected_revision + 1
+                    self._record_backup(connection, backup_id, backup_path, package_hash, manifest, "before_semester_activation", timestamp)
+                    if previous:
+                        connection.execute(
+                            """
+                            INSERT INTO semester_activation_history(
+                                activation_id, target_semester_id, previous_semester_id, status,
+                                backup_id, activated_at_utc, activated_revision
+                            ) VALUES (?, ?, ?, 'active', ?, ?, ?)
+                            """,
+                            (activation_id, semester_id, previous["semester_id"], backup_id, timestamp, next_revision),
+                        )
+                    self._set_revision(connection, next_revision, timestamp)
+            except Exception:
+                backup_path.unlink(missing_ok=True)
+                raise
         snapshot = self._snapshot()
-        return {**snapshot, "import_status": "activated"}
+        return {
+            **snapshot,
+            "import_status": "activated",
+            "backup_id": backup_id,
+            "activation": self._activation_payload(activation_id) if previous else None,
+        }
+
+    def rollback_activation(self, activation_id: str, expected_revision: int) -> dict:
+        if not isinstance(activation_id, str) or not activation_id.startswith("semester-activation-"):
+            raise StateValidationError("activation_id 无效。")
+        with self.database.exclusive():
+            backup_id, backup_path, manifest, package_hash = self._export_before_operation(
+                expected_revision, "before_semester_activation_rollback"
+            )
+            try:
+                with self.database.transaction() as connection:
+                    self._check_revision(connection, expected_revision)
+                    activation = connection.execute(
+                        """
+                        SELECT history.activation_id, history.target_semester_id, history.previous_semester_id,
+                               history.status, target.semester_name AS target_semester_name,
+                               previous.semester_name AS previous_semester_name
+                        FROM semester_activation_history history
+                        JOIN semesters target ON target.semester_id=history.target_semester_id
+                        JOIN semesters previous ON previous.semester_id=history.previous_semester_id
+                        WHERE history.activation_id=?
+                        """,
+                        (activation_id,),
+                    ).fetchone()
+                    if not activation:
+                        raise StateValidationError("找不到可撤回的学期激活记录。")
+                    if activation["status"] != "active":
+                        raise StateValidationError("这次激活已经撤回，不能重复撤回。")
+                    active = connection.execute(
+                        "SELECT semester_id FROM semesters WHERE is_active=1"
+                    ).fetchone()
+                    if not active or active["semester_id"] != activation["target_semester_id"]:
+                        raise StateValidationError("当前活动学期已变化，不能安全撤回这次激活。")
+                    timestamp = utc_now()
+                    connection.execute("UPDATE semesters SET is_active=0 WHERE is_active=1")
+                    connection.execute(
+                        "UPDATE semesters SET is_active=1 WHERE semester_id=?",
+                        (activation["previous_semester_id"],),
+                    )
+                    next_revision = expected_revision + 1
+                    self._record_backup(connection, backup_id, backup_path, package_hash, manifest, "before_semester_activation_rollback", timestamp)
+                    connection.execute(
+                        """
+                        UPDATE semester_activation_history
+                        SET status='reverted', rollback_backup_id=?, reverted_at_utc=?, reverted_revision=?
+                        WHERE activation_id=?
+                        """,
+                        (backup_id, timestamp, next_revision, activation_id),
+                    )
+                    self._set_revision(connection, next_revision, timestamp)
+            except Exception:
+                backup_path.unlink(missing_ok=True)
+                raise
+        snapshot = self._snapshot()
+        return {
+            **snapshot,
+            "import_status": "activation_reverted",
+            "backup_id": backup_id,
+            "activation": self._activation_payload(activation_id),
+        }
+
+    def activation_status(self) -> dict:
+        with self.database.read() as connection:
+            row = connection.execute(
+                """
+                SELECT activation_id FROM semester_activation_history
+                WHERE status='active'
+                ORDER BY activated_at_utc DESC, rowid DESC LIMIT 1
+                """
+            ).fetchone()
+            semesters = self._semester_summaries(connection)
+        return {
+            "ok": True,
+            "activation": self._activation_payload(row["activation_id"]) if row else None,
+            "semesters": semesters,
+        }
+
+    def delete_semester(self, semester_id: str, confirmation_semester_id: str, expected_revision: int) -> dict:
+        if not isinstance(semester_id, str) or not semester_id:
+            raise StateValidationError("semester_id 不能为空。")
+        if confirmation_semester_id != semester_id:
+            raise StateValidationError("请完整输入学期 ID 以确认删除。")
+        with self.database.exclusive():
+            backup_id, backup_path, manifest, package_hash = self._export_before_operation(
+                expected_revision, "before_semester_delete"
+            )
+            try:
+                with self.database.transaction() as connection:
+                    self._check_revision(connection, expected_revision)
+                    summaries = self._semester_summaries(connection, semester_id)
+                    if not summaries:
+                        raise StateValidationError("要删除的学期不存在。")
+                    semester = summaries[0]
+                    if semester["is_active"]:
+                        raise StateValidationError("当前活动学期不能直接删除。")
+                    if semester["has_business_history"]:
+                        raise StateValidationError("该学期含请假、方案、版本或激活历史，不能删除；请保留或后续归档。")
+                    self._delete_empty_semester_rows(connection, semester_id)
+                    self._post_delete_validate(connection)
+                    timestamp = utc_now()
+                    next_revision = expected_revision + 1
+                    self._record_backup(
+                        connection, backup_id, backup_path, package_hash, manifest,
+                        "before_semester_delete", timestamp,
+                    )
+                    self._set_revision(connection, next_revision, timestamp)
+            except Exception:
+                backup_path.unlink(missing_ok=True)
+                raise
+        return {
+            "ok": True,
+            "semester_id": semester_id,
+            "backup_id": backup_id,
+            "data_revision": expected_revision + 1,
+        }
+
+    def clear_all_semesters(self, expected_revision: int) -> dict:
+        """Remove every term-scoped record from the isolated acceptance database."""
+        with self.database.exclusive():
+            backup_id, backup_path, manifest, package_hash = self._export_before_operation(
+                expected_revision, "before_manual_test_semester_clear"
+            )
+            try:
+                with self.database.transaction() as connection:
+                    self._check_revision(connection, expected_revision)
+                    self._delete_all_semester_rows(connection)
+                    self._post_delete_validate(connection)
+                    timestamp = utc_now()
+                    next_revision = expected_revision + 1
+                    self._record_backup(
+                        connection, backup_id, backup_path, package_hash, manifest,
+                        "before_manual_test_semester_clear", timestamp,
+                    )
+                    self._set_revision(connection, next_revision, timestamp)
+            except Exception:
+                backup_path.unlink(missing_ok=True)
+                raise
+        return {"ok": True, "backup_id": backup_id, "data_revision": expected_revision + 1}
+
+    @staticmethod
+    def _semester_summaries(connection, semester_id: str | None = None) -> list[dict]:
+        where = "WHERE semesters.semester_id=?" if semester_id else ""
+        parameters = (semester_id,) if semester_id else ()
+        rows = connection.execute(
+            f"""
+            SELECT semesters.semester_id, semesters.semester_name, semesters.start_date,
+                   semesters.end_date, semesters.is_active,
+                   (SELECT COUNT(*) FROM weekly_courses WHERE semester_id=semesters.semester_id) AS base_course_count,
+                   (SELECT COUNT(*) FROM leave_items items
+                    JOIN leave_batches batches ON batches.batch_id=items.batch_id
+                    WHERE batches.semester_id=semesters.semester_id) AS leave_count,
+                   (SELECT COUNT(*) FROM plans WHERE semester_id=semesters.semester_id) AS plan_count,
+                   (SELECT COUNT(*) FROM plans WHERE semester_id=semesters.semester_id AND status='draft') AS draft_count,
+                   (SELECT COUNT(*) FROM plans WHERE semester_id=semesters.semester_id AND status='confirmed') AS confirmed_plan_count,
+                   (SELECT COUNT(*) FROM schedule_versions WHERE semester_id=semesters.semester_id) AS version_count,
+                   (SELECT COUNT(*) FROM semester_activation_history
+                    WHERE target_semester_id=semesters.semester_id OR previous_semester_id=semesters.semester_id) AS activation_history_count,
+                   (SELECT COUNT(*) FROM audit_events WHERE object_id=semesters.semester_id) AS audit_count,
+                   (SELECT MAX(completed_at_utc) FROM import_jobs WHERE semester_id=semesters.semester_id AND status='committed') AS imported_at_utc
+            FROM semesters
+            {where}
+            ORDER BY semesters.start_date, semesters.semester_id
+            """,
+            parameters,
+        ).fetchall()
+        summaries = []
+        for row in rows:
+            summary = dict(row)
+            summary["is_active"] = bool(summary["is_active"])
+            for key in (
+                "base_course_count", "leave_count", "plan_count", "draft_count",
+                "confirmed_plan_count", "version_count", "activation_history_count", "audit_count",
+            ):
+                summary[key] = int(summary[key])
+            summary["has_business_history"] = any(
+                summary[key] > 0
+                for key in ("leave_count", "plan_count", "version_count", "activation_history_count")
+            )
+            summary["can_delete"] = not summary["is_active"] and not summary["has_business_history"]
+            summaries.append(summary)
+        return summaries
+
+    @staticmethod
+    def _delete_empty_semester_rows(connection, semester_id: str) -> None:
+        for table in (
+            "calendar_exceptions",
+            "blocked_slots",
+            "weekly_courses",
+            "teacher_capabilities",
+            "teacher_subject_overrides",
+            "teacher_grade_overrides",
+            "periods",
+        ):
+            connection.execute(f"DELETE FROM {table} WHERE semester_id=?", (semester_id,))
+        connection.execute("DELETE FROM semesters WHERE semester_id=?", (semester_id,))
+
+    @staticmethod
+    def _delete_all_semester_rows(connection) -> None:
+        for table in (
+            "semester_activation_history",
+            "schedule_version_moves",
+            "schedule_versions",
+            "plan_leave_items",
+            "plan_moves",
+            "plans",
+            "leave_items",
+            "leave_batches",
+            "calendar_exceptions",
+            "blocked_slots",
+            "weekly_courses",
+            "teacher_capabilities",
+            "teacher_subject_overrides",
+            "teacher_grade_overrides",
+            "periods",
+            "semesters",
+        ):
+            connection.execute(f"DELETE FROM {table}")
+
+    @staticmethod
+    def _post_delete_validate(connection) -> None:
+        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise StateValidationError("删除后外键完整性校验失败。")
+        if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise StateValidationError("删除后数据库完整性校验失败。")
+
+    def _export_before_operation(self, expected_revision: int, reason: str) -> tuple[str, Path, dict, str]:
+        backup_id = "backup-" + uuid.uuid4().hex
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_path = self.backup_dir / f"{reason}-{backup_id}.zip"
+        current = self.database.data_revision()
+        if current != expected_revision:
+            raise RevisionConflictError(current)
+        manifest = self.backup_manager.export_package(backup_path)
+        return backup_id, backup_path, manifest, _file_sha256(backup_path)
+
+    def _activation_payload(self, activation_id: str) -> dict:
+        with self.database.read() as connection:
+            row = connection.execute(
+                """
+                SELECT history.activation_id, history.status, history.backup_id,
+                       history.rollback_backup_id, history.activated_at_utc, history.reverted_at_utc,
+                       target.semester_id AS target_semester_id, target.semester_name AS target_semester_name,
+                       previous.semester_id AS previous_semester_id, previous.semester_name AS previous_semester_name
+                FROM semester_activation_history history
+                JOIN semesters target ON target.semester_id=history.target_semester_id
+                JOIN semesters previous ON previous.semester_id=history.previous_semester_id
+                WHERE history.activation_id=?
+                """,
+                (activation_id,),
+            ).fetchone()
+        if not row:
+            raise StateValidationError("学期激活记录不存在。")
+        return {
+            "activation_id": row["activation_id"],
+            "status": row["status"],
+            "backup_id": row["backup_id"],
+            "rollback_backup_id": row["rollback_backup_id"],
+            "activated_at_utc": row["activated_at_utc"],
+            "reverted_at_utc": row["reverted_at_utc"],
+            "target_semester": {"semester_id": row["target_semester_id"], "semester_name": row["target_semester_name"]},
+            "previous_semester": {"semester_id": row["previous_semester_id"], "semester_name": row["previous_semester_name"]},
+        }
+
+    def _record_backup(self, connection, backup_id: str, backup_path: Path, package_hash: str, manifest: dict, reason: str, timestamp: str) -> None:
+        connection.execute(
+            """
+            INSERT INTO backups(
+                backup_id, filename, sha256, schema_version,
+                application_version, reason, created_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (backup_id, str(backup_path.relative_to(self.database.path.parent)), package_hash, manifest["schema_version"], APPLICATION_VERSION, reason, timestamp),
+        )
+
+    @staticmethod
+    def _set_revision(connection, revision: int, timestamp: str) -> None:
+        connection.execute(
+            "UPDATE app_meta SET value=?, updated_at_utc=? WHERE key='data_revision'",
+            (str(revision), timestamp),
+        )
 
     def _snapshot(self) -> dict:
         from .state_store import StateStore

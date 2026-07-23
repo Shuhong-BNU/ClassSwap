@@ -59,9 +59,7 @@
   }
 
   function mondayOf(date) {
-    var parsed = dates.parseDate(date);
-    if (!parsed) { return date; }
-    return dates.addDays(date, -((parsed.getUTCDay() + 6) % 7));
+    return dates.mondayOf(date);
   }
 
   function teacherName(teacherId) {
@@ -150,12 +148,60 @@
     renderTeacherProjection(cell, projection, period);
   }
 
+  function weekColumns(monday) {
+    return [0, 1, 2, 3, 4, 5, 6].map(function (offset) {
+      var date = dates.addDays(monday, offset);
+      var info = effective.dateScheduleInfo(date);
+      return { date: date, weekday: dates.weekdayOf(date), info: info };
+    });
+  }
+
+  function calendarColumnKind(column) {
+    if (!column.info.isInTerm) { return 'out-of-term'; }
+    if (column.info.isCalendarClosure) { return 'closure'; }
+    if (!column.info.isInstructional) { return 'weekend'; }
+    return '';
+  }
+
+  function appendCalendarHeader(cell, column) {
+    cell.textContent = column.weekday + ' ' + column.date;
+    if (column.info.isCalendarClosure) {
+      cell.className = 'calendar-holiday-header';
+      appendSlotText(cell, column.info.label, 'calendar-header-note');
+    } else if (column.info.isMakeupWorkday) {
+      cell.className = 'calendar-makeup-header';
+      appendSlotText(cell, '调休补课｜按' + column.info.weekday + '课表', 'calendar-header-note');
+    } else if (!column.info.isInTerm) {
+      cell.className = 'calendar-out-of-term-header';
+      appendSlotText(cell, column.info.label, 'calendar-header-note');
+    } else if (!column.info.isInstructional) {
+      cell.className = 'calendar-weekend-header';
+      appendSlotText(cell, column.info.label, 'calendar-header-note');
+    }
+  }
+
+  function renderCalendarDayNotice(cell, column, moves, rowCount) {
+    var kind = calendarColumnKind(column);
+    cell.className = 'calendar-day-cell calendar-day-' + kind + ' status-blocked';
+    cell.rowSpan = rowCount;
+    var slot = document.createElement('div');
+    slot.className = 'schedule-slot calendar-day-notice';
+    appendSlotText(slot, column.info.label || '不排课', 'slot-main');
+    if (kind === 'closure') {
+      var conflicts = effective.calendarMoveConflictsOn(column.date, moves);
+      if (conflicts.length) {
+        appendSlotText(slot, '已确认调课与校历冲突，已按假期停课处理（' + conflicts.length + '条）', 'slot-meta');
+      }
+    }
+    cell.appendChild(slot);
+  }
+
   function renderWeeklySchedule(date, mode, target, moves) {
     var container = getElement('weeklyScheduleResult');
     if (!container) { return; }
     container.innerHTML = '';
     var monday = mondayOf(date);
-    if (!effective.isDateInTerm(monday)) { container.textContent = '请选择学期内的周一至周五日期。'; return; }
+    if (!monday) { container.textContent = '请选择有效日期。'; return; }
     var title = document.createElement('h3');
     var targetName = mode === 'teacher' ? teacherName(target) : target;
     title.textContent = monday + ' 这一周 · ' + (mode === 'grade' ? '年级：' : '教师：') + (targetName || '未选择');
@@ -165,22 +211,97 @@
     var head = document.createElement('thead');
     var headerRow = document.createElement('tr');
     appendCell(headerRow, '节次 / 时间', 'th');
-    data.weekdays.forEach(function (weekday, index) {
-      var cell = appendCell(headerRow, weekday + '<br>' + dates.addDays(monday, index), 'th');
-      cell.innerHTML = weekday + '<br>' + dates.addDays(monday, index);
-    });
+    var columns = weekColumns(monday);
+    columns.forEach(function (column) { appendCalendarHeader(appendCell(headerRow, '', 'th'), column); });
     head.appendChild(headerRow);
     table.appendChild(head);
     var body = document.createElement('tbody');
-    data.periods.forEach(function (period) {
+    data.periods.forEach(function (period, rowIndex) {
       var row = document.createElement('tr');
       appendCell(row, period.name + ' ' + period.startTime + '-' + period.endTime, 'td').className = 'time-cell';
-      data.weekdays.forEach(function (weekday, index) {
-        var currentDate = dates.addDays(monday, index);
+      columns.forEach(function (column) {
+        if (calendarColumnKind(column)) {
+          if (rowIndex === 0) { renderCalendarDayNotice(appendCell(row, '', 'td'), column, moves, data.periods.length); }
+          return;
+        }
+        var currentDate = column.date;
         var cell = appendCell(row, '', 'td');
         var projection = mode === 'grade' ? effective.getGradeSlotProjection(target, currentDate, period.id, moves) : effective.getTeacherSlotProjection(target, currentDate, period.id, moves);
         renderScheduleProjection(cell, projection, mode, period);
       });
+      body.appendChild(row);
+    });
+    table.appendChild(body);
+    container.appendChild(table);
+  }
+
+  function renderDailyProjection(cell, projection, period) {
+    if (projection.status === 'blocked') {
+      renderBlockedSlot(cell, projection.label);
+      return;
+    }
+    if (!projection.actual) {
+      renderEmptySlot(cell);
+      return;
+    }
+    var adjusted = projection.status !== 'normal';
+    cell.className = adjusted ? 'course-cell moved-cell status-moved-in' : 'course-cell normal-cell status-normal';
+    var slot = document.createElement('div');
+    slot.className = 'schedule-slot status-' + (adjusted ? 'moved-in' : 'normal');
+    if (!adjusted) {
+      appendSlotText(slot, model.subjectName(projection.actual.subject), 'slot-main');
+      appendSlotText(slot, teacherName(projection.actual.teacher), 'slot-meta');
+    } else {
+      appendSlotText(slot, '已调整', 'slot-status');
+      appendSlotText(slot, '现：' + model.subjectName(projection.actual.subject) + '｜' + teacherName(projection.actual.teacher), 'slot-main');
+      if (projection.original) {
+        appendSlotText(slot, '原：' + model.subjectName(projection.original.subject) + '｜' + teacherName(projection.original.teacher), 'slot-meta slot-original');
+      } else {
+        appendSlotText(slot, '原：该时段无基础课程', 'slot-meta slot-original');
+      }
+    }
+    cell.appendChild(slot);
+  }
+
+  function renderDailySchedule(date, moves) {
+    var container = getElement('weeklyScheduleResult');
+    if (!container) { return; }
+    container.innerHTML = '';
+    var info = effective.dateScheduleInfo(date);
+    var title = document.createElement('h3');
+    title.textContent = date + ' · 全校日课表' + (info.label ? '｜' + info.label : '');
+    container.appendChild(title);
+    var table = document.createElement('table');
+    table.className = 'schedule-table daily-schedule-table';
+    var head = document.createElement('thead');
+    var header = document.createElement('tr');
+    appendCell(header, '节次 / 时间', 'th');
+    data.grades.forEach(function (grade) { appendCell(header, model.gradeName(grade), 'th'); });
+    head.appendChild(header);
+    table.appendChild(head);
+    var body = document.createElement('tbody');
+    data.periods.forEach(function (period, rowIndex) {
+      var row = document.createElement('tr');
+      appendCell(row, period.name + ' ' + period.startTime + '-' + period.endTime, 'td').className = 'time-cell';
+      if (!info.isInstructional) {
+        if (rowIndex === 0) {
+          var notice = appendCell(row, '', 'td');
+          notice.colSpan = data.grades.length;
+          notice.rowSpan = data.periods.length;
+          notice.className = 'calendar-day-cell status-blocked';
+          var slot = document.createElement('div');
+          slot.className = 'schedule-slot calendar-day-notice';
+          appendSlotText(slot, info.label || '不排课', 'slot-main');
+          var conflicts = effective.calendarMoveConflictsOn(date, moves);
+          if (conflicts.length) { appendSlotText(slot, '已确认调课与校历冲突，已按停课处理（' + conflicts.length + '条）', 'slot-meta'); }
+          notice.appendChild(slot);
+        }
+      } else {
+        data.grades.forEach(function (grade) {
+          var cell = appendCell(row, '', 'td');
+          renderDailyProjection(cell, effective.getGradeSlotProjection(grade, date, period.id, moves), period);
+        });
+      }
       body.appendChild(row);
     });
     table.appendChild(body);
@@ -251,5 +372,5 @@
     if (element) { element.textContent = message || ''; element.className = success ? 'form-message success' : 'form-message'; }
   }
 
-  app.ui = { initializeSelects: initializeSelects, initializeDatedSelects: initializeDatedSelects, initializeLeaveDateSelects: initializeLeaveDateSelects, renderWeeklySchedule: renderWeeklySchedule, renderSchedule: renderSchedule, renderDatedSchedule: renderDatedSchedule, renderExchangePlans: renderExchangePlans, renderSelectedSlots: renderSelectedSlots, showMessage: showMessage };
+  app.ui = { initializeSelects: initializeSelects, initializeDatedSelects: initializeDatedSelects, initializeLeaveDateSelects: initializeLeaveDateSelects, renderWeeklySchedule: renderWeeklySchedule, renderDailySchedule: renderDailySchedule, renderSchedule: renderSchedule, renderDatedSchedule: renderDatedSchedule, renderExchangePlans: renderExchangePlans, renderSelectedSlots: renderSelectedSlots, showMessage: showMessage };
 }(window.CourseScheduler));
