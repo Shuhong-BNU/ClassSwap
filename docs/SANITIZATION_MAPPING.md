@@ -17,4 +17,4 @@
 | 专用验收脚本、历史归档、旧系统快照 | 不进入公开树 | 明确排除 | 不属于公开产品代码，且可能携带历史身份或运行语境。 |
 
 公开差异只限产品身份、运行 profile、合成数据和公开文档。功能模块不因公开发布而简化；
-对照范围、验证命令和限制见[项目全景规格与复现手册](PROJECT_SPECIFICATION_AND_REPRODUCTION.md)。
+对照范围、验证命令和限制见[项目全景规格与复现手册](PROJECT_SPECIFICATION_AND_REPRODUCTION.md)。首次体验请从[公开演示体验路线](DEMO_WALKTHROUGH.md)开始；运行与数据边界见[公开合成演示](PUBLIC_DEMO.md)和[隐私与 Git 边界](PRIVACY_AND_GIT.md)。
