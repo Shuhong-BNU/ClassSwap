@@ -34,7 +34,7 @@ function fixtureModelData() {
     weekdays: ['星期一'],
     periods: [{ id: '第三节', start: '10:00' }],
     courses: [{
-      id: 'base-001',
+      id: 'demo-course-001',
       teacher: 'teacher-01',
       subject: '数学',
       grade: '四年级',
@@ -166,14 +166,14 @@ function leaveFixture() {
     endPeriod: '第三节',
     reason: '共享测试',
     notes: '',
-    affectedOccurrenceIds: ['base-001@2026-01-05']
+    affectedOccurrenceIds: ['demo-course-001@2026-01-05']
   };
   return {
     valid: true,
     leaveRequest: leaveRequest,
     affected: [{
-      occurrenceId: 'base-001@2026-01-05',
-      baseCourseId: 'base-001',
+      occurrenceId: 'demo-course-001@2026-01-05',
+      baseCourseId: 'demo-course-001',
       date: '2026-01-05',
       weekday: '星期一',
       period: '第三节',
@@ -190,8 +190,8 @@ function planFixture() {
     status: 'draft',
     leaveRequestIds: ['leave-shared'],
     moves: [{
-      occurrenceId: 'base-001@2026-01-05',
-      baseCourseId: 'base-001',
+      occurrenceId: 'demo-course-001@2026-01-05',
+      baseCourseId: 'demo-course-001',
       teacher: 'teacher-01',
       subject: '数学',
       grade: '四年级',

@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 
 from server.api import trusted_write_origin
 from server.app import PROJECT_ROOT, build_parser, create_server
+from server.migrations import LATEST_SCHEMA_VERSION
 
 
 class ServerTests(unittest.TestCase):
@@ -34,15 +35,18 @@ class ServerTests(unittest.TestCase):
         with urlopen(self.base_url + path, timeout=3) as response:
             return json.loads(response.read().decode("utf-8")), response.headers
 
-    def _write_json(self, path: str, method: str, payload: dict) -> dict:
+    def _write_json(self, path: str, method: str, payload: dict, app_identity: str | None = None) -> dict:
+        headers = {
+            "Origin": self.base_url,
+            "Content-Type": "application/json",
+        }
+        if app_identity is not None:
+            headers["X-App-Identity"] = app_identity
         request = Request(
             self.base_url + path,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             method=method,
-            headers={
-                "Origin": self.base_url,
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
         with urlopen(request, timeout=5) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -51,17 +55,40 @@ class ServerTests(unittest.TestCase):
         health, headers = self._json("/api/health")
         meta, _ = self._json("/api/meta")
         self.assertTrue(health["ok"])
-        self.assertEqual(health["schema_version"], 2)
+        self.assertEqual(health["schema_version"], LATEST_SCHEMA_VERSION)
+        self.assertEqual(health["app_identity"], "classswap-public-demo")
+        self.assertEqual(health["environment"], "public-demo")
         self.assertEqual(meta["storage"], "sqlite")
         self.assertEqual(meta["data_revision"], 1)
         self.assertEqual(meta["active_semester_id"], "demo-2026-H1")
         self.assertIsNone(headers.get("Access-Control-Allow-Origin"))
 
+    def test_mismatched_app_identity_rejects_write_without_changing_state(self) -> None:
+        snapshot, _ = self._json("/api/state")
+        with self.assertRaises(HTTPError) as caught:
+            self._write_json(
+                "/api/state",
+                "PUT",
+                {
+                    "expected_revision": snapshot["data_revision"],
+                    "state": snapshot["state"],
+                    "active_leave_batch": snapshot["active_leave_batch"],
+                    "generated_plans": snapshot["generated_plans"],
+                },
+                app_identity="unexpected-demo-client",
+            )
+        with caught.exception as error:
+            self.assertEqual(error.code, 409)
+            payload = json.loads(error.read().decode("utf-8"))
+        self.assertEqual(payload["error_code"], "app_identity_mismatch")
+        self.assertEqual(self._json("/api/state")[0]["data_revision"], snapshot["data_revision"])
+
     def test_static_index_loads(self) -> None:
         with urlopen(self.base_url + "/", timeout=3) as response:
             body = response.read().decode("utf-8")
-        self.assertIn("ClassSwap｜学校请假调课与课表管理系统", body)
+        self.assertIn("ClassSwap", body)
         self.assertIn("js/runtime-mode.js", body)
+        self.assertIn("js/runtime-config.js", body)
 
     def test_state_api_projects_structured_sqlite_data(self) -> None:
         snapshot, _ = self._json("/api/state")
@@ -279,7 +306,7 @@ class ServerTests(unittest.TestCase):
         unchanged, _ = self._json("/api/state")
         self.assertEqual(unchanged, current)
 
-    def test_private_project_paths_are_not_served(self) -> None:
+    def test_non_public_paths_are_not_served(self) -> None:
         for path in (
             "/runtime/.gitignore",
             "/server/app.py",

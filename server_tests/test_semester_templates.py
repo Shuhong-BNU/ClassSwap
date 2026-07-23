@@ -179,7 +179,7 @@ class SemesterTemplateTests(unittest.TestCase):
         result = validate_template_zip(source, include_rows=True)
         self.assertTrue(result["ok"], result["issues"])
         self.assertEqual(result["summary"], {"files": 10, "rows": 9, "errors": 0, "warnings": 0})
-        self.assertEqual(result["rows"]["teachers.csv"][0]["teacher_name"], "教师示例")
+        self.assertEqual(result["rows"]["teachers.csv"][0]["teacher_name"], "教师01")
 
     def test_template_download_endpoints_return_revalidatable_zip(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -255,13 +255,13 @@ class SemesterTemplateTests(unittest.TestCase):
     def test_invalid_and_overlapping_period_times_are_rejected(self) -> None:
         def add_periods(rows: list[list[str]]) -> None:
             rows[1][3] = "8:20"
-            rows.append(["2026-H2", "P2", "第二节", "08:50", "09:40", "morning", "2", "1"])
+            rows.append(["demo-2026-H2", "P2", "第二节", "08:50", "09:40", "morning", "2", "1"])
 
         result = validate_template_zip(mutate_csv(build_template_zip(), "periods.csv", add_periods))
         self.assertIn("invalid_time", codes(result))
 
         def overlap(rows: list[list[str]]) -> None:
-            rows.append(["2026-H2", "P2", "第二节", "08:50", "09:40", "morning", "2", "1"])
+            rows.append(["demo-2026-H2", "P2", "第二节", "08:50", "09:40", "morning", "2", "1"])
 
         overlap_result = validate_template_zip(mutate_csv(build_template_zip(), "periods.csv", overlap))
         self.assertIn("period_time_conflict", codes(overlap_result))
@@ -279,16 +279,16 @@ class SemesterTemplateTests(unittest.TestCase):
     def test_utf8_bom_and_chinese_content_are_supported(self) -> None:
         files = package_files(build_template_zip())
         rows = csv_rows(files["teachers.csv"])
-        rows[1][1] = "教师示例（武术）"
+        rows[1][1] = "teacher-07（示例）"
         files["teachers.csv"] = csv_bytes(rows, bom=True)
         result = validate_template_zip(make_package(files), include_rows=True)
         self.assertTrue(result["ok"], result["issues"])
-        self.assertEqual(result["rows"]["teachers.csv"][0]["teacher_name"], "教师示例（武术）")
+        self.assertEqual(result["rows"]["teachers.csv"][0]["teacher_name"], "teacher-07（示例）")
 
         files["teachers.csv"] = csv_bytes(rows, bom=False)
         without_bom = validate_template_zip(make_package(files), include_rows=True)
         self.assertTrue(without_bom["ok"], without_bom["issues"])
-        self.assertEqual(without_bom["rows"]["teachers.csv"][0]["teacher_name"], "教师示例（武术）")
+        self.assertEqual(without_bom["rows"]["teachers.csv"][0]["teacher_name"], "teacher-07（示例）")
 
     def test_frozen_meeting_capability_calendar_and_leave_rules(self) -> None:
         def friday_fifth(rows: list[list[str]]) -> None:
@@ -310,8 +310,8 @@ class SemesterTemplateTests(unittest.TestCase):
         self.assertIn("calendar_override_required", codes(validate_template_zip(calendar)))
 
         def duplicate_leave(rows: list[list[str]]) -> None:
-            rows.append(["2026-H2", "L1", "T001", "2026-09-07", "P1", "2026-09-07", "P1", "", ""])
-            rows.append(["2026-H2", "L2", "T001", "2026-09-07", "P1", "2026-09-07", "P1", "", ""])
+            rows.append(["demo-2026-H2", "L1", "T001", "2026-09-07", "P1", "2026-09-07", "P1", "", ""])
+            rows.append(["demo-2026-H2", "L2", "T001", "2026-09-07", "P1", "2026-09-07", "P1", "", ""])
 
         leaves = mutate_csv(build_template_zip(), "leave_requests.csv", duplicate_leave)
         self.assertIn("duplicate_leave_range", codes(validate_template_zip(leaves)))

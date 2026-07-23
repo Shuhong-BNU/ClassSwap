@@ -34,8 +34,8 @@ class PortableBackupTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
-        self.source_path = root / "source" / "course_scheduler.sqlite3"
-        self.target_path = root / "target" / "course_scheduler.sqlite3"
+        self.source_path = root / "source" / "classswap_demo.sqlite3"
+        self.target_path = root / "target" / "classswap_demo.sqlite3"
         self.source = Database(self.source_path, ROOT / "data" / "seed.json")
         self.target = Database(self.target_path, ROOT / "data" / "seed.json")
         self.source.initialize()

@@ -1,7 +1,7 @@
 const root = new URL('../', import.meta.url);
 const source = await Deno.readTextFile(new URL('js/session-context.js', root));
 
-const BUSINESS_STATE_KEY = 'classswap-v1';
+const BUSINESS_STATE_KEY = 'classswap_public_demo_v1';
 
 function assert(condition, message) {
   if (!condition) { throw new Error(message || '断言失败'); }
@@ -16,7 +16,7 @@ function assertEqual(actual, expected, message) {
 function createStorage(initialValue) {
   const values = Object.create(null);
   const calls = [];
-  if (initialValue !== undefined) { values['classswap-session-v1'] = initialValue; }
+  if (initialValue !== undefined) { values['classswap_public_demo_v1:session'] = initialValue; }
   return {
     calls,
     values,
@@ -29,6 +29,11 @@ function createStorage(initialValue) {
       calls.push({ method: 'set', key, value });
       if (key === BUSINESS_STATE_KEY) { throw new Error('业务状态 key 不应被写入'); }
       values[key] = String(value);
+    },
+    removeItem(key) {
+      calls.push({ method: 'remove', key });
+      if (key === BUSINESS_STATE_KEY) { throw new Error('业务状态 key 不应被清除'); }
+      delete values[key];
     }
   };
 }
@@ -137,24 +142,36 @@ Deno.test('Operator and device metadata are normalized and persisted', () => {
   const configured = context.configure({
     device_name: '  值班室   Mac  ',
     operator_id: ' operator-001 ',
-    operator_name: '  教师示例  '
+    operator_name: '  teacher-04  '
   });
   assertEqual(configured.device_name, '值班室 Mac', '设备名规范化失败');
   assertEqual(configured.operator_id, 'operator-001', '操作者 ID 规范化失败');
-  assertEqual(configured.operator_name, '教师示例', '操作者姓名规范化失败');
-  assertEqual(JSON.parse(storage.values[contextApi.key]).operator_name, '教师示例', '操作者姓名未持久化');
+  assertEqual(configured.operator_name, 'teacher-04', '操作者姓名规范化失败');
+  assertEqual(JSON.parse(storage.values[contextApi.key]).operator_name, 'teacher-04', '操作者姓名未持久化');
 
   const renamed = context.setDeviceName(' 新设备 ');
   assertEqual(renamed.device_name, '新设备', '设备名更新失败');
-  const selected = context.setOperator({ id: 'operator-002', name: ' 教师示例 ' });
+  const selected = context.setOperator({ id: 'operator-002', name: ' teacher-05 ' });
   assertEqual(selected.operator_id, 'operator-002', '对象形式操作者 ID 更新失败');
-  assertEqual(selected.operator_name, '教师示例', '对象形式操作者姓名更新失败');
+  assertEqual(selected.operator_name, 'teacher-05', '对象形式操作者姓名更新失败');
   const renamedOperator = context.configure({ operator_name: ' 新姓名 ' });
   assertEqual(renamedOperator.operator_id, 'operator-002', '单独更新操作者姓名不应清除 ID');
   assertEqual(renamedOperator.operator_name, '新姓名', '单独更新操作者姓名失败');
   const cleared = context.clearOperator();
   assertEqual(cleared.operator_id, null, '清除操作者 ID 失败');
   assertEqual(cleared.operator_name, '', '清除操作者姓名失败');
+});
+
+Deno.test('Clearing a session removes its own stored audit identity', () => {
+  const storage = createStorage();
+  const contextApi = loadModule({ storage, crypto: createCrypto() });
+  const context = contextApi.create({ shared: true, storage, crypto: createCrypto() });
+  context.configure({ device_name: '验收设备', operator_id: 'operator-old', operator_name: '验收操作者' });
+  context.clear();
+  assertEqual(storage.values[contextApi.key], undefined, '清除会话后不得保留旧审计身份');
+  const fresh = context.getSession();
+  assert(fresh.device_id && fresh.device_id !== 'operator-old', '清除后应生成新的设备会话');
+  assertEqual(fresh.operator_id, null, '清除后不得继续使用旧操作者');
 });
 
 Deno.test('Request context contains fresh request identity and client clock metadata', () => {
@@ -168,7 +185,7 @@ Deno.test('Request context contains fresh request identity and client clock meta
     timezone: 'Asia/Shanghai',
     userAgent: 'Edge Test/2.0'
   });
-  context.configure({ device_name: '主控电脑', operator_id: 'operator-001', operator_name: '教师示例' });
+  context.configure({ device_name: '主控电脑', operator_id: 'operator-001', operator_name: 'teacher-06' });
   const first = context.buildRequestContext();
   const second = context.buildRequestContext();
   assert(first && second, '共享模式应构造请求上下文');
@@ -179,7 +196,7 @@ Deno.test('Request context contains fresh request identity and client clock meta
   assertEqual(first.device_id, context.getSession().device_id, '请求 device_id 与会话不一致');
   assertEqual(first.device_name, '主控电脑', '请求设备名不正确');
   assertEqual(first.operator_id, 'operator-001', '请求操作者 ID 不正确');
-  assertEqual(first.operator_name, '教师示例', '请求操作者姓名不正确');
+  assertEqual(first.operator_name, 'teacher-06', '请求操作者姓名不正确');
   assertEqual(first.browser_user_agent, 'Edge Test/2.0', '浏览器 UA 不正确');
 });
 
