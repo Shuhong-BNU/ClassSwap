@@ -1,57 +1,29 @@
 # ClassSwap
 
-A local-first school timetable adjustment and semester management system.
+ClassSwap 是一个本机运行的学校请假调课作品集演示。所有学校、教师、课程、请假、版本、日志和校历均为可重复生成的合成数据，不包含任何真实学校业务数据。
 
-ClassSwap is a local-first scheduling application for handling teacher leave, constraint-based course exchanges, effective timetable projection, audit trails, portable backups, and transactional semester imports.
+## 启动
 
-ClassSwap 是一个本机运行的学校请假调课与课表管理系统。仓库仅提供可重复生成的合成演示数据，不包含真实学校、教师、请假、课表、操作日志或备份。
-
-## 文档索引
-
-- [用户手册](docs/USER_GUIDE.md)
-- [数据模板指南](docs/DATA_TEMPLATE_GUIDE.md)
-- [本地部署](docs/LOCAL_DEPLOYMENT.md)
-- [备份与恢复](docs/BACKUP_AND_RECOVERY.md)
-- [维护指南](docs/MAINTENANCE.md)
-- [业务规则](docs/BUSINESS_RULES.md)
-- [数据库结构](docs/DATABASE_SCHEMA.md)
-- [API](docs/API.md)
-- [测试指南](docs/TESTING.md)
-
-## 功能概览
-
-- 多教师请假批次与约束求解。
-- 草稿、确定和撤销，以及最终实际课表投影。
-- SQLite 共享存储与 revision 冲突保护。
-- 操作审计、便携式完整备份和恢复。
-- 空白学期模板、当前演示学期参考模板与事务化导入。
-
-## 架构
-
-```text
-Browser UI
-  -> JavaScript storage adapter / API client
-  -> Python HTTP server
-  -> SQLite
-```
-
-## 快速启动
-
-需要 Python 3.9+，无需安装第三方 Python 包或前端依赖。
-
-macOS：
+需要 Python 3.9+，无需第三方依赖。
 
 ```bash
 ./start.command
 ```
 
-Windows：
+打开 `http://127.0.0.1:8766/`。服务只监听本机回环地址，运行身份为 `classswap-public-demo`，浏览器存储前缀为 `classswap_public_demo_v1`。
 
-```bat
-start.bat
-```
+## 演示内容
 
-打开 [http://127.0.0.1:8766/](http://127.0.0.1:8766/)。这是脱敏演示服务，只绑定本机回环地址；不要直接暴露到公网。
+- 因私、因公请假与原因分类；多教师批次求解、草稿、确认和撤销。
+- 当前有效版本叠加的教师、年级七天实际课表，以及原课程/现课程对照的全校日课表。
+- 节假日、停课、考试、活动和周末调休补课的具体日期课表。
+- 请假明细台账、课程明细、请假与缺席统计、协同调课统计及三类 CSV。
+- 统一按 `Asia/Shanghai` 显示用户可见时间；版本格式为 `YYYY-MM-DD HH:mm（Vn）`。
+- 数据设置中的“恢复合成演示现场”可确定性地恢复匿名示例，便于重复演示。
+
+## 数据与隐私
+
+默认运行数据为 `runtime/classswap_demo.sqlite3`，仅由本公开项目生成。运行产生的数据库、WAL/SHM、导出、日志、环境变量和临时文件均不得提交。公开版不包含任何真实部署、运行演练、备份现场或真实人员信息。
 
 ## 测试
 
@@ -59,38 +31,13 @@ start.bat
 python3 -m compileall -q server server_tests
 python3 -m unittest discover -s server_tests -v
 deno check js/*.js tests/*.js
-deno run --allow-read tests/command-runner.js
-deno run --allow-read tests/shared-storage-tests.js
-deno test --allow-read tests/effective-timetable-tests.js tests/session-context-tests.js tests/semester-runtime-tests.js
-deno run --allow-read tests/migration-check.js
-deno run --allow-read tests/school-name-scan.js
+deno test --allow-read tests/effective-timetable-tests.js tests/display-time-tests.js
 ```
 
-页面集成测试使用脱敏演示服务和浏览器打开 `http://127.0.0.1:8766/tests/integration-runner.html`。完整测试矩阵见 [测试指南](docs/TESTING.md)。
+更多说明见 [用户指南](docs/USER_GUIDE.md)、[业务规则](docs/BUSINESS_RULES.md)、[API](docs/API.md) 和 [测试说明](docs/TESTING.md)。
 
-## 项目结构
+## 限制
 
-```text
-data/           Canonical synthetic demonstration seed
-docs/           User, operation, API, and testing documentation
-js/             Browser application and scheduling logic
-server/         Python HTTP service, SQLite, backup, and import code
-server_tests/   Python, SQLite, and API tests
-tests/          JavaScript and page integration tests
-tools/          Deterministic seed generation tools
-```
+该仓库是脱敏演示，不提供身份认证、远程访问、真实学校部署、数据恢复服务或生产级权限审批。
 
-## 数据隐私
-
-公开仓库使用 17 位合成教师、14 个通用学科、7 个通用年级和 168 条合成基础课程。运行产生的 SQLite、WAL/SHM、备份、导出、日志和导入文件均被 Git 忽略。
-
-## 已知限制
-
-- 服务默认仅监听 `127.0.0.1`。
-- 没有认证、权限隔离或审批流，操作者字段仅用于追踪。
-- 不提供公网、局域网远程或移动端访问。
-- 仅接受版本化 CSV/ZIP 模板，不识别任意 Excel 文件。
-
-## License
-
-[MIT](LICENSE), Copyright (c) 2026 Shuhong.
+[MIT](LICENSE)
