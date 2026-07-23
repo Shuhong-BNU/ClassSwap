@@ -3,35 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ClassSwap｜学校请假调课与课表管理系统</title>
-  <link rel="stylesheet" href="styles/main.css">
-  <script defer src="js/namespace.js"></script>
-  <script defer src="js/runtime-mode.js"></script>
-  <script defer src="js/session-context.js"></script>
-  <script defer src="js/initial-data.js"></script>
-  <script defer src="js/api-client.js"></script>
-  <script defer src="js/data-model.js"></script>
-  <script defer src="js/schedule.js"></script>
-  <script defer src="js/date-utils.js"></script>
-  <script defer src="js/display-time.js"></script>
-  <script defer src="js/business-time.js"></script>
-  <script defer src="js/effective-schedule.js"></script>
-  <script defer src="js/scoring.js"></script>
-  <script defer src="js/exchange-solver.js"></script>
-  <script defer src="js/storage.js"></script>
-  <script defer src="js/storage-adapter.js"></script>
-  <script defer src="js/versioning.js"></script>
-  <script defer src="js/substitute.js"></script>
-  <script defer src="js/ui.js"></script>
-  <script defer src="js/app.js"></script>
+  <title>ClassSwap</title>
+  <link rel="stylesheet" href="styles/main.css?v=public-v9">
+  <script defer src="js/namespace.js?v=public-v9"></script>
+  <script defer src="js/runtime-config.js?v=public-v9"></script>
+  <script defer src="js/runtime-mode.js?v=public-v9"></script>
+  <script defer src="js/session-context.js?v=public-v9"></script>
+  <script defer src="js/initial-data.js?v=public-v9"></script>
+  <script defer src="js/api-client.js?v=public-v9"></script>
+  <script defer src="js/data-model.js?v=public-v9"></script>
+  <script defer src="js/schedule.js?v=public-v9"></script>
+  <script defer src="js/date-utils.js?v=public-v9"></script>
+  <script defer src="js/display-time.js?v=public-v9"></script>
+  <script defer src="js/business-time.js?v=public-v9"></script>
+  <script defer src="js/effective-schedule.js?v=public-v9"></script>
+  <script defer src="js/scoring.js?v=public-v9"></script>
+  <script defer src="js/exchange-solver.js?v=public-v9"></script>
+  <script defer src="js/storage.js?v=public-v9"></script>
+  <script defer src="js/storage-adapter.js?v=public-v9"></script>
+  <script defer src="js/versioning.js?v=public-v9"></script>
+  <script defer src="js/substitute.js?v=public-v9"></script>
+  <script defer src="js/ui.js?v=public-v9"></script>
+  <script defer src="js/statistics-csv.js?v=public-v9"></script>
+  <script defer src="js/app.js?v=public-v9"></script>
 </head>
 <body>
   <div id="runtimeModeBanner" class="runtime-banner" role="status" aria-live="polite" hidden></div>
   <main class="container">
     <header class="app-header">
       <div>
-        <p class="eyebrow">本地共享工作台</p>
-        <h1>ClassSwap｜学校请假调课与课表管理系统</h1>
+        <p class="eyebrow">公开合成演示 · 本机 SQLite 数据</p>
+        <h1>ClassSwap</h1>
         <p class="subtitle">查询实际课表、统一处理请假调课，并保留每一次版本变化。</p>
       </div>
       <div class="header-status"><p id="termNotice" class="technical-note">正在读取活动学期。</p><p id="businessTimeDisplay" class="business-time-display" role="status" aria-live="polite"></p></div>
@@ -43,6 +45,7 @@
       <button class="tab" type="button" data-section="versionPanel">草稿与版本</button>
       <button class="tab" type="button" data-section="teacherPanel">教师维护</button>
       <button class="tab" type="button" data-section="auditPanel">操作日志</button>
+      <button class="tab" type="button" data-section="statisticsPanel">请假记录与统计</button>
       <button class="tab" type="button" data-section="settingsPanel">数据设置</button>
     </nav>
 
@@ -53,11 +56,12 @@
           <div class="segmented" role="group" aria-label="查询模式">
             <label><input id="queryTeacher" type="radio" name="queryMode" value="teacher" checked>按教师</label>
             <label><input id="queryGrade" type="radio" name="queryMode" value="grade">按年级</label>
+            <label><input id="queryDay" type="radio" name="queryMode" value="day">日课表</label>
           </div>
           <label>对象<select id="scheduleTeacherSelect"></select></label>
           <label id="scheduleGradeField" hidden>对象<select id="scheduleGradeSelect"></select></label>
-          <label>周一所在周<input id="weekInput" type="date" value="2026-01-05" min="2026-01-01" max="2026-06-30"></label>
-          <button id="refreshWeekBtn" class="btn btn-primary" type="button">查询本周</button>
+          <span id="weeklyScheduleControls" class="inline-controls"><button id="previousWeekBtn" class="btn" type="button">上一周</button><label>周一所在周<input id="weekInput" type="date" value="2026-01-05"></label><button id="nextWeekBtn" class="btn" type="button">下一周</button><button id="refreshWeekBtn" class="btn btn-primary" type="button">查询本周</button></span>
+          <span id="dailyScheduleControls" class="inline-controls" hidden><button id="previousDayBtn" class="btn" type="button">上一天</button><label>日期<input id="dayInput" type="date"></label><button id="nextDayBtn" class="btn" type="button">下一天</button><button id="todayBtn" class="btn" type="button">今天</button><span id="dayCalendarStatus" class="technical-note"></span></span>
         </div>
         <div id="weeklyScheduleResult" class="schedule-result" aria-live="polite"></div>
       </section>
@@ -70,7 +74,8 @@
           <label>开始节次<select id="leaveStartPeriod"></select></label>
           <label>结束日期<input id="leaveEndDate" type="date" min="2026-01-01" max="2026-06-30"></label>
           <label>结束节次<select id="leaveEndPeriod"></select></label>
-          <label>请假原因<input id="leaveReason" type="text" placeholder="可选"></label>
+          <label>请假性质<select id="leaveType"><option value="personal">因私请假</option><option value="official">因公请假（学校安排）</option></select></label>
+          <label>请假原因<select id="leaveReason"></select></label>
           <label class="span-2">备注<input id="leaveNotes" type="text" placeholder="可选"></label>
         </div>
         <div class="action-row">
@@ -111,6 +116,27 @@
         <div id="auditEventList" class="audit-list" aria-live="polite"><p class="empty-state">暂无操作日志。</p></div><div class="action-row"><button id="loadMoreAuditBtn" class="btn" type="button">加载更多</button></div>
       </section>
 
+      <section id="statisticsPanel" class="panel" aria-labelledby="statisticsTitle" hidden>
+        <div class="panel-heading"><div><p class="eyebrow">可追溯请假记录与业务事实</p><h2 id="statisticsTitle">请假记录与统计</h2></div><span id="statisticsStatus" class="status-chip">按当前学期统计</span></div>
+        <div class="toolbar form-grid statistics-filters">
+          <label>学期<select id="statisticsSemester"></select></label>
+          <label>开始日期<input id="statisticsStartDate" type="date"></label>
+          <label>结束日期<input id="statisticsEndDate" type="date"></label>
+          <label>请假性质<select id="statisticsLeaveType"><option value="">全部请假性质</option><option value="personal">因私请假</option><option value="official">因公请假</option><option value="unclassified">未分类</option></select></label>
+          <label>请假原因<select id="statisticsReason"><option value="">全部原因</option><option value="sick">病假</option><option value="personal">事假</option><option value="business_trip">公差</option><option value="training">培训</option><option value="team_competition">比赛带队</option><option value="teaching_research">教研活动</option><option value="other">其他</option></select></label>
+          <label>教师<select id="statisticsTeacher"><option value="">全部教师</option></select></label>
+          <label>处理状态<select id="statisticsProcessingStatus"><option value="">全部状态</option><option value="pending">待处理</option><option value="draft_pending">草稿待确认</option><option value="confirmed_partial">已确认部分解决</option><option value="confirmed_complete">已确认全部解决</option><option value="reverted_pending">撤销后待处理</option></select></label>
+          <div class="action-row"><button id="refreshStatisticsBtn" class="btn btn-primary" type="button">刷新统计</button><button id="resetStatisticsFiltersBtn" class="btn btn-quiet" type="button">重置筛选</button><button id="clearLedgerLinkBtn" class="btn btn-quiet" type="button" hidden>清除关联筛选</button></div>
+        </div>
+        <div class="subpanel leave-ledger-panel"><div class="subpanel-heading"><h3>请假明细记录</h3><button id="downloadLeaveLedgerCsvBtn" class="btn btn-small" type="button" disabled title="当前筛选范围没有可导出的记录">下载当前请假明细 CSV</button></div><div id="leaveLedgerTable" class="table-scroll"></div></div>
+        <div id="statisticsOverview" class="statistics-overview" aria-live="polite"></div>
+        <p class="technical-note statistics-note">仅当前有效、已确认且未撤销的调课方案计为已确认解决；候选方案和草稿不计入。</p>
+        <div class="statistics-tables">
+          <div class="subpanel"><div class="subpanel-heading"><h3>请假与缺席统计</h3><button id="downloadLeaveStatisticsCsvBtn" class="btn btn-small" type="button" disabled title="当前筛选范围没有可导出的记录">下载当前表格 CSV</button></div><div id="leaveStatisticsTable" class="table-scroll"></div></div>
+          <div class="subpanel"><div class="subpanel-heading"><h3>协同调课统计</h3><button id="downloadCollaborationStatisticsCsvBtn" class="btn btn-small" type="button" disabled title="当前筛选范围没有可导出的记录">下载当前表格 CSV</button></div><div id="collaborationStatisticsTable" class="table-scroll"></div></div>
+        </div>
+      </section>
+
       <section id="settingsPanel" class="panel" aria-labelledby="settingsTitle" hidden>
         <div class="panel-heading"><div><p class="eyebrow">共享数据</p><h2 id="settingsTitle">数据设置</h2></div></div>
         <div id="sharedIdentityPanel" class="subpanel identity-panel">
@@ -143,15 +169,25 @@
           <p id="backupMessage" class="form-message" role="status" aria-live="polite"></p>
         </div>
         <div id="semesterImportPanel" class="subpanel semester-import-panel">
-          <div class="subpanel-heading"><h3>新学期导入向导</h3><span id="semesterImportStatus">等待标准模板</span></div>
-          <div class="segmented import-modes" role="group" aria-label="新学期创建方式"><label><input id="semesterModeUpload" type="radio" name="semesterImportMode" value="upload" checked>上传模板</label><label><input id="semesterModeCopy" type="radio" name="semesterImportMode" value="copy">复制当前基础数据</label></div>
-          <div class="form-grid semester-fields"><label>学期ID<input id="newSemesterId" type="text" placeholder="例如 2026-H2"></label><label>学期名称<input id="newSemesterName" type="text"></label><label>开始日期<input id="newSemesterStart" type="date"></label><label>结束日期<input id="newSemesterEnd" type="date"></label><label><input id="newSemesterInactive" type="checkbox" checked disabled> 导入后暂不激活</label></div>
+          <div class="subpanel-heading"><h3>新学期 ZIP 导入</h3><span id="semesterImportStatus">等待标准模板</span></div>
+          <div class="segmented import-modes" role="group" aria-label="新学期创建方式"><label><input id="semesterModeUpload" type="radio" name="semesterImportMode" value="upload" checked>上传标准模板（正式导入）</label><label><input id="semesterModeCopy" type="radio" name="semesterImportMode" value="copy">复制当前基础数据（辅助建档）</label></div>
+          <p class="technical-note">正式路径：上传已有标准模板 ZIP → 校验 → 差异预览 → 自动备份 → 导入未激活学期 → 验证 → 手动激活。请不要以“从当前数据库下载后立即回传”为正式验收路径。</p>
+          <section class="existing-semesters" aria-labelledby="existingSemestersTitle">
+            <h4 id="existingSemestersTitle">已导入学期</h4>
+            <div id="existingSemestersList" class="existing-semesters-list" aria-live="polite"><p class="empty-state">正在读取已有学期。</p></div>
+            <p class="technical-note">只有已写入 SQLite 的学期才能激活。ZIP 是外部导入包，上传并校验后仍需执行导入；上传与已有学期 ID 相同的 ZIP 会被拒绝，不会静默覆盖已有数据。</p>
+          </section>
+          <div id="publicDemoEnvironmentTools"></div>
+          <div class="form-grid semester-fields"><label>学期ID<input id="newSemesterId" type="text" placeholder="例如 2026-H2"></label><label>学期名称<input id="newSemesterName" type="text"></label><label>开始日期<input id="newSemesterStart" type="date"></label><label>结束日期<input id="newSemesterEnd" type="date"></label></div>
+          <p class="technical-note">🔒 导入后先保持未激活，验证完成后可手动激活</p>
           <ol id="semesterImportSteps" class="wizard-steps" aria-label="新学期导入进度">
             <li data-import-step="1">选择新学期导入</li><li data-import-step="2">确认学期信息</li><li data-import-step="3">上传标准模板</li><li data-import-step="4">统一校验</li><li data-import-step="5">差异预览</li><li data-import-step="6">自动备份</li><li data-import-step="7">导入非活动学期</li><li data-import-step="8">导入后验证</li><li data-import-step="9">确认激活</li>
           </ol>
           <p class="technical-note">必填：semesters、teachers、subjects、grades、teacher_capabilities、weekly_schedule、periods、school_calendar、blocked_slots；可选：leave_requests。</p>
-          <div class="action-row"><button id="downloadBlankSemesterTemplateBtn" class="btn" type="button">下载空白模板</button><button id="downloadCurrentSemesterTemplateBtn" class="btn" type="button">下载当前学期数据模板</button><button id="copyCurrentSemesterBtn" class="btn" type="button">复制当前基础数据</button><label class="btn file-button">选择模板ZIP<input id="semesterTemplateInput" type="file" accept="application/zip,.zip" hidden></label><label class="btn file-button">选择多个CSV<input id="semesterFilesInput" type="file" accept=".csv,application/json" multiple hidden></label><button id="validateSemesterFilesBtn" class="btn" type="button" disabled>校验已选CSV</button><button id="previewSemesterImportBtn" class="btn" type="button" disabled>查看差异</button><button id="commitSemesterImportBtn" class="btn btn-primary" type="button" disabled>备份并导入</button><button id="activateSemesterBtn" class="btn btn-accent" type="button" disabled>激活新学期</button></div>
+          <div class="action-row"><label class="btn btn-primary file-button">上传标准模板 ZIP<input id="semesterTemplateInput" type="file" accept="application/zip,.zip" hidden></label><button id="previewSemesterImportBtn" class="btn" type="button" disabled>查看差异</button><button id="commitSemesterImportBtn" class="btn btn-primary" type="button" disabled>备份并导入</button><button id="activateSemesterBtn" class="btn btn-accent" type="button" disabled>激活新学期</button><button id="rollbackSemesterActivationBtn" class="btn" type="button" disabled>撤回本次激活 / 恢复上一学期</button></div>
+          <div class="action-row"><button id="downloadBlankSemesterTemplateBtn" class="btn" type="button">下载空白模板</button><button id="downloadCurrentSemesterTemplateBtn" class="btn" type="button">下载当前学期参考模板（辅助）</button><button id="copyCurrentSemesterBtn" class="btn" type="button">复制当前基础数据（辅助）</button><label class="btn file-button">高级：选择多个CSV<input id="semesterFilesInput" type="file" accept=".csv,application/json" multiple hidden></label><button id="validateSemesterFilesBtn" class="btn" type="button" disabled>校验已选CSV</button></div>
           <div id="semesterImportSummary" class="import-summary" aria-live="polite"><p class="empty-state">请选择标准模板 ZIP。</p></div>
+          <p id="semesterActivationNotice" class="technical-note" role="status" aria-live="polite"></p>
           <p id="semesterImportMessage" class="form-message" role="status" aria-live="polite"></p>
         </div>
         <div class="subpanel audit-panel"><div class="subpanel-heading"><h3>最近操作</h3><button id="showAuditLogBtn" class="btn btn-small" type="button">查看全部操作日志</button></div><p id="recentAuditSummary" class="technical-note">完整记录请在“操作日志”页面查看。</p></div>

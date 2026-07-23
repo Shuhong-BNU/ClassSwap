@@ -25,7 +25,7 @@ class StateStoreTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.database = Database(
-            Path(self.temporary.name) / "course_scheduler.sqlite3",
+            Path(self.temporary.name) / "classswap_demo.sqlite3",
             ROOT / "data" / "seed.json",
         )
         self.database.initialize()
@@ -47,15 +47,17 @@ class StateStoreTests(unittest.TestCase):
             "startPeriod": "第三节",
             "endDate": "2026-01-05",
             "endPeriod": "第三节",
+            "leaveType": "personal",
+            "reasonCode": "sick",
             "reason": "测试",
             "notes": "保留字段",
-            "affectedOccurrenceIds": ["base-001@2026-01-05"],
+            "affectedOccurrenceIds": ["demo-course-001@2026-01-05"],
             "createdAt": "2026-07-20T01:02:03.000Z",
             "updatedAt": "2026-07-20T01:03:04.000Z",
         }
         move = {
-            "occurrenceId": "base-001@2026-01-05",
-            "baseCourseId": "base-001",
+            "occurrenceId": "demo-course-001@2026-01-05",
+            "baseCourseId": "demo-course-001",
             "teacher": "teacher-01",
             "subject": "数学",
             "grade": "四年级",
@@ -110,8 +112,8 @@ class StateStoreTests(unittest.TestCase):
                 "leaveRequest": leave,
                 "affected": [
                     {
-                        "occurrenceId": "base-001@2026-01-05",
-                        "baseCourseId": "base-001",
+                        "occurrenceId": "demo-course-001@2026-01-05",
+                        "baseCourseId": "demo-course-001",
                         "date": "2026-01-05",
                         "weekday": "星期一",
                         "period": "第三节",
@@ -253,8 +255,8 @@ class StateStoreTests(unittest.TestCase):
 
         state, active_batch, generated = self.maximal_payload()
         duplicate_target = copy.deepcopy(generated[0]["moves"][0])
-        duplicate_target["occurrenceId"] = "base-002@2026-01-07"
-        duplicate_target["baseCourseId"] = "base-002"
+        duplicate_target["occurrenceId"] = "demo-course-002@2026-01-07"
+        duplicate_target["baseCourseId"] = "demo-course-002"
         duplicate_target["fromDate"] = "2026-01-07"
         generated[0]["moves"].append(duplicate_target)
         with self.assertRaises(StateValidationError):
@@ -315,10 +317,33 @@ class StateStoreTests(unittest.TestCase):
         backup_dir = Path(self.temporary.name) / "backups"
         self.assertFalse(backup_dir.exists())
 
+    def test_legacy_leave_is_preserved_as_unclassified_but_new_unclassified_leave_is_rejected(self) -> None:
+        state, active_batch, generated = self.maximal_payload()
+        legacy_state = copy.deepcopy(state)
+        legacy_state["leaveRequests"][0].pop("leaveType")
+        legacy_state["leaveRequests"][0].pop("reasonCode")
+        legacy_state["leaveRequests"][0]["reason"] = "原有自由文本原因"
+        preview = self.store.preview_legacy_import(json.dumps(legacy_state, ensure_ascii=False))
+        self.assertEqual(preview["summary"]["leaveRequests"], 1)
+        imported = self.store.import_legacy(json.dumps(legacy_state, ensure_ascii=False), 1, False)
+        leave = imported["state"]["leaveRequests"][0]
+        self.assertEqual(leave["leaveType"], "unclassified")
+        self.assertEqual(leave["reasonCode"], "")
+        self.assertEqual(leave["reason"], "原有自由文本原因")
+
+        fresh = StateStore(Database(Path(self.temporary.name) / "fresh.sqlite3", ROOT / "data" / "seed.json"))
+        fresh.database.initialize()
+        invalid_state, invalid_batch, invalid_generated = self.maximal_payload()
+        invalid_state["leaveRequests"][0]["leaveType"] = "unclassified"
+        invalid_state["leaveRequests"][0]["reasonCode"] = ""
+        invalid_batch[0]["leaveRequest"] = invalid_state["leaveRequests"][0]
+        with self.assertRaises(StateValidationError):
+            fresh.write_state(1, invalid_state, invalid_batch, invalid_generated)
+
     def test_reset_and_overwrite_import_remove_unreferenced_omitted_teachers(self) -> None:
         extra_teacher = {
-            "id": "教师示例",
-            "name": "教师示例",
+            "id": "temp-teacher",
+            "name": "temp-teacher",
             "active": True,
             "additionalCapabilities": {"subjects": [], "grades": []},
         }

@@ -21,7 +21,7 @@ class DatabaseTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.path = Path(self.temporary.name) / "nested" / "course_scheduler.sqlite3"
+        self.path = Path(self.temporary.name) / "nested" / "classswap_demo.sqlite3"
         self.database = Database(self.path, ROOT / "data" / "seed.json")
 
     def test_first_start_initializes_schema_and_seed(self) -> None:
@@ -98,8 +98,8 @@ class DatabaseTests(unittest.TestCase):
     def test_failed_migration_rolls_back_schema(self) -> None:
         connection = sqlite3.connect(Path(self.temporary.name) / "failed.sqlite3")
         bad_migrations = ((1, "CREATE TABLE schema_meta(schema_version INTEGER PRIMARY KEY, applied_at_utc TEXT NOT NULL); CREATE TABLE marker(id INTEGER); INVALID SQL;"),)
-        # SQLite's bundled driver raises Warning for this multi-statement
-        # failure on Python 3.9 and ProgrammingError on newer runtimes.
+        # SQLite's Python 3.9 binding exposes this multi-statement failure as
+        # sqlite3.Warning; newer bindings use an Error subclass.
         with self.assertRaises((sqlite3.Error, sqlite3.Warning)):
             apply_migrations(connection, bad_migrations)
         tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]

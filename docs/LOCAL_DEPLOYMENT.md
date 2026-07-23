@@ -1,136 +1,57 @@
-# 本地部署
+# 部署与运行
 
-## 1. 适用范围
+## 运行边界
 
-当前部署方式仅供一台电脑本地使用。服务默认监听 `127.0.0.1`，不提供局域网、公网、云服务器、Tailscale 或手机远程访问。
+本系统仅供当前电脑使用，服务默认监听 `127.0.0.1`。没有局域网、公网、云、Tailscale、手机远程访问、登录认证、权限隔离或 TLS。不要通过端口转发、代理或隧道暴露本地服务。
 
-## 2. 环境要求
-
-- Python 3.9 或更高版本；
-- 现代桌面浏览器；
-- 对项目目录和数据目录具有读写权限；
-- 不需要第三方 Python 包、Node.js 构建或联网安装。
-
-检查版本：
+需要 Python 3.9 或更高版本、现代桌面浏览器和项目目录读写权限。系统没有第三方 Python 依赖，不需要 Node.js 或联网安装。
 
 ```bash
 python3 --version
 ```
 
-Windows 也可使用：
+## 公开演示环境
 
-```bat
-py -3 --version
-```
+本仓库只提供一个本机 `public-demo` 环境：`./start.command` 默认打开
+`http://127.0.0.1:8766/`，数据库为 `runtime/classswap_demo.sqlite3`。它只包含合成
+资料，运行身份为 `classswap-public-demo`，浏览器存储前缀为
+`classswap_public_demo_v1`。端口占用会明确报错，不会静默换端口；关闭启动终端或按
+`Ctrl+C` 会停止服务。
 
-## 3. macOS 启动
-
-Finder 中双击 `start.command`，或在终端进入项目目录后运行：
-
-```bash
-./start.command
-```
-
-若脚本没有执行权限：
+当前仓库仅提供 macOS `.command` 启动脚本。维护人员如需直接启动可使用：
 
 ```bash
-chmod +x start.command
-./start.command
+python3 -m server.app --host 127.0.0.1 --port 8766 --data-dir runtime
 ```
 
-## 4. Windows 启动
-
-资源管理器中双击 `start.bat`，或在命令提示符进入项目目录后运行：
-
-```bat
-start.bat
-```
-
-脚本优先使用 `py -3`，再尝试 `python`，并检查版本不低于 3.9。
-
-## 5. 地址与停止
-
-默认地址：
-
-```text
-http://127.0.0.1:8765/
-```
-
-停止：回到启动窗口按 `Ctrl+C`，等待“正在停止本地服务”。正常停止有助于完成 SQLite 连接和 WAL 收尾。
-
-## 6. 自定义端口和数据目录
-
-macOS：
+需要隔离试验时可显式指定临时数据目录和端口：
 
 ```bash
-./start.command --port 8877 --data-dir /absolute/path/to/scheduler-data
+python3 -m server.app --host 127.0.0.1 --port 8877 --data-dir /tmp/classswap-demo-test --runtime-profile public-demo
 ```
 
-Windows：
+恢复合成空白基线或完整演示现场的入口见[公开合成演示](PUBLIC_DEMO.md)。不要把
+`runtime/` 的任何文件提交到 Git。
 
-```bat
-start.bat --port 8877 --data-dir D:\scheduler-data
-```
+## 健康检查与运行文件
 
-然后访问 `http://127.0.0.1:8877/`。数据目录必须是明确、可备份且当前用户可写的目录。
-
-直接运行模块的等价命令：
-
-```bash
-python3 -m server.app --host 127.0.0.1 --port 8765 --data-dir runtime
-```
-
-不要为了远程访问把 `--host` 改为公开地址。当前版本没有认证、权限控制或 TLS。
-
-## 7. 数据文件
-
-默认正式数据库：
+浏览器可打开：
 
 ```text
-runtime/course_scheduler.sqlite3
+http://127.0.0.1:8766/api/health
+http://127.0.0.1:8766/api/meta
 ```
 
-运行时可能同时存在：
+运行目录可能出现数据库、`-wal`、`-shm`、`backups/` 和 `imports/`。服务运行时不要手工复制单个 SQLite 文件；应使用页面的完整迁移包。`runtime/` 不进入 Git。
 
-- `course_scheduler.sqlite3-wal`；
-- `course_scheduler.sqlite3-shm`；
-- `backups/` 自动备份；
-- `imports/` 已校验导入源包。
+浏览器刷新只重新加载页面；后端重启需要停止后重新运行启动命令。多个浏览器应使用完全相同的 HTTP URL，不能用 `file://` 打开 `index.html` 作为服务入口。
 
-服务运行时不要手工复制单个数据库文件。使用页面“导出完整迁移包”，或先正常停止服务后再进行受控维护。
+## 常见故障
 
-## 8. 跨浏览器共享原理
+- **端口被占用**：停止占用进程后重试；不要让操作人员同时连接不明端口或数据目录。
+- **无法连接**：确认启动终端仍在、URL 正确，并检查 `/api/health`。
+- **HTTP 409**：页面基于旧 revision；刷新并核对新状态后重做。
+- **schema 高于代码支持版本**：保留数据库，使用匹配代码或在副本上完成迁移；不要删除 `schema_meta` 或降级。
+- **怀疑损坏**：停止服务、保留现场，在新临时目录验证最近的完整迁移包。不要反复覆盖当前库。
 
-所有浏览器访问同一个 HTTP 服务，正式读写进入同一个 SQLite。浏览器 localStorage 只保存稳定设备 ID 等本地会话元数据，不保存 HTTP 模式正式业务副本。
-
-`file://` 与 `http://127.0.0.1` 的 origin 不同，HTTP 页面不能自动读取旧 file localStorage；不同浏览器的 file localStorage 也互不共享。旧数据必须显式导出 JSON 后导入。
-
-## 9. 启动故障
-
-端口占用时服务返回退出码 2，并明确提示端口。可停止占用程序，或换一个端口。
-
-数据库 schema 高于当前代码支持版本时服务返回退出码 3，且不会删除、降级或重建数据库。先保留数据库与完整迁移包，再使用匹配代码版本处理。
-
-健康检查：
-
-```text
-http://127.0.0.1:8765/api/health
-```
-
-元数据检查：
-
-```text
-http://127.0.0.1:8765/api/meta
-```
-
-## 10. 更新代码
-
-1. 导出完整迁移包。
-2. 正常停止服务。
-3. 记录当前 Git commit 与 schema version。
-4. 更新代码，不覆盖 `runtime/`。
-5. 运行测试。
-6. 启动服务；编号迁移会在事务中自动执行。
-7. 检查 `/api/meta`、活动学期和实际课表。
-
-迁移失败会回滚该次 schema 变更；未知数据库不自动重建。
+安全升级和恢复流程见[维护指南](MAINTENANCE.md)与[备份与恢复](BACKUP_AND_RECOVERY.md)。

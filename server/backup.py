@@ -3,7 +3,7 @@
 The portable restore API is intentionally split in two.  ``prepare_restore``
 does not touch the live database: it validates the ZIP and leaves a checked
 SQLite file in a temporary directory.  ``replace_database`` is the small,
-separate operation that callers run only after taking their database-wide
+separate operation that callers run only after taking their datademo-course-wide
 lock and creating the required pre-restore backup.
 """
 
@@ -27,7 +27,7 @@ from . import APPLICATION_VERSION
 from .migrations import LATEST_SCHEMA_VERSION
 
 
-PORTABLE_BACKUP_FORMAT = "classswap-backup"
+PORTABLE_BACKUP_FORMAT = "classswap-public-demo-backup"
 PORTABLE_BACKUP_VERSION = 1
 MANIFEST_FILENAME = "manifest.json"
 DATABASE_FILENAME = "course-scheduler.sqlite3"
@@ -66,13 +66,14 @@ _REQUIRED_TABLES = {
     "import_jobs",
     "import_files",
     "plan_leave_items",
+    "semester_activation_history",
 }
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _ASIA_SHANGHAI = timezone(timedelta(hours=8), name="Asia/Shanghai")
 
-_README = """ClassSwap｜学校请假调课与课表管理系统完整迁移包
+_README = """ClassSwap完整迁移包
 
 本 ZIP 包由系统使用 SQLite 一致性备份生成。请在系统的“恢复完整迁移包”功能中恢复。
 服务运行时请勿直接复制 SQLite 数据库；停止服务后可以复制整个项目文件夹，但更推荐使用完整迁移包。
@@ -351,7 +352,7 @@ class PortableBackupManager:
     def replace_database(self, prepared: PreparedRestore) -> dict[str, Any]:
         """Atomically install a prepared restore.
 
-        The caller must hold its database-wide lock and must have completed the
+        The caller must hold its datademo-course-wide lock and must have completed the
         required pre-restore backup before calling this method.  No migrations
         are run here: an incompatible package is rejected during preparation.
         """

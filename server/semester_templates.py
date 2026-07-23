@@ -45,15 +45,15 @@ SPEC_BY_FILE = {spec.filename: spec for spec in SPECS}
 
 
 EXAMPLE_ROWS = {
-    "semesters.csv": [["2026-H2", "2026年下半年", "2026-09-01", "2027-01-31", "示例学期"]],
-    "teachers.csv": [["T001", "教师示例", "active", ""]],
+    "semesters.csv": [["demo-2026-H2", "ClassSwap 2026 下半年示例", "2026-09-01", "2027-01-31", "示例学期"]],
+    "teachers.csv": [["teacher-01", "教师01", "active", ""]],
     "subjects.csv": [["S001", "数学", "active", ""]],
     "grades.csv": [["G01", "一年级", "1", "active", ""]],
-    "teacher_capabilities.csv": [["2026-H2", "T001", "S001", "G01", "1", ""]],
-    "weekly_schedule.csv": [["2026-H2", "C001", "星期一", "P1", "G01", "T001", "S001", "active", ""]],
-    "periods.csv": [["2026-H2", "P1", "第一节", "08:20", "09:00", "morning", "1", "1"]],
-    "school_calendar.csv": [["2026-H2", "2026-10-01", "holiday", "", "国庆节", ""]],
-    "blocked_slots.csv": [["2026-H2", "星期五", "P1", "ALL", "固定禁用时段", "1"]],
+    "teacher_capabilities.csv": [["demo-2026-H2", "teacher-01", "S001", "G01", "1", ""]],
+    "weekly_schedule.csv": [["demo-2026-H2", "C001", "星期一", "P1", "G01", "teacher-01", "S001", "active", ""]],
+    "periods.csv": [["demo-2026-H2", "P1", "第一节", "08:20", "09:00", "morning", "1", "1"]],
+    "school_calendar.csv": [["demo-2026-H2", "2026-10-01", "holiday", "", "国庆节", ""]],
+    "blocked_slots.csv": [["demo-2026-H2", "星期五", "P1", "ALL", "固定禁用时段", "1"]],
     "leave_requests.csv": [],
 }
 

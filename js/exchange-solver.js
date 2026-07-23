@@ -5,6 +5,15 @@
   var effective = app.effectiveSchedule;
   var dates = app.dateUtils;
 
+  var leaveReasons = {
+    personal: { sick: '病假', personal: '事假', other: '其他' },
+    official: { business_trip: '公差', training: '培训', team_competition: '比赛带队', teaching_research: '教研活动', other: '其他' }
+  };
+
+  function leaveReasonLabel(leaveType, reasonCode) {
+    return leaveReasons[leaveType] && leaveReasons[leaveType][reasonCode] || '';
+  }
+
   function continuityGroup(period) {
     return period.continuousGroup || (period.startTime < '12:00' ? 'morning' : 'afternoon');
   }
@@ -25,10 +34,15 @@
     if (!validation.valid || !app.model.getTeacher(input.teacher)) {
       return { valid: false, message: validation.message || '请选择有效的请假教师。' };
     }
+    var leaveType = input.leaveType || 'unclassified';
+    var reasonCode = input.reasonCode || '';
+    if (leaveType !== 'unclassified' && !leaveReasonLabel(leaveType, reasonCode)) {
+      return { valid: false, message: '请选择请假性质及对应原因。' };
+    }
     var range = effective.getOccurrencesInRange({ date: input.startDate, period: input.startPeriod }, { date: input.endDate, period: input.endPeriod }, moves);
     var affected = range.occurrences.filter(function (item) { return item.teacher === input.teacher; });
     if (!affected.length) { return { valid: false, message: '请假范围内没有实际课程。' }; }
-    return { valid: true, leaveRequest: { id: input.id || 'leave-' + Date.now(), teacher: input.teacher, startDate: input.startDate, startPeriod: input.startPeriod, endDate: input.endDate, endPeriod: input.endPeriod, reason: input.reason || '', notes: input.notes || '', affectedOccurrenceIds: affected.map(function (item) { return item.occurrenceId; }), createdAt: input.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() }, affected: affected };
+    return { valid: true, leaveRequest: { id: input.id || 'leave-' + Date.now(), teacher: input.teacher, startDate: input.startDate, startPeriod: input.startPeriod, endDate: input.endDate, endPeriod: input.endPeriod, leaveType: leaveType, reasonCode: reasonCode, reason: leaveReasonLabel(leaveType, reasonCode) || input.reason || '', notes: input.notes || '', affectedOccurrenceIds: affected.map(function (item) { return item.occurrenceId; }), createdAt: input.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() }, affected: affected };
   }
 
   function maxConsecutive(teacher, date, moves) {
@@ -226,5 +240,5 @@
     return finalizeSearchResults(results, reachedLimit, explored);
   }
 
-  app.exchangeSolver = { createLeaveRequest: createLeaveRequest, solveSingle: solveSingle, solveCycles: solveCycles, solveBatch: solveBatch, solveConcurrent: solveConcurrent, noConflicts: noConflicts, maxConsecutive: maxConsecutive, occurrenceMove: occurrenceMove };
+  app.exchangeSolver = { createLeaveRequest: createLeaveRequest, leaveReasonLabel: leaveReasonLabel, solveSingle: solveSingle, solveCycles: solveCycles, solveBatch: solveBatch, solveConcurrent: solveConcurrent, noConflicts: noConflicts, maxConsecutive: maxConsecutive, occurrenceMove: occurrenceMove };
 }(window.CourseScheduler));

@@ -132,6 +132,29 @@ function findTag(node, tagName) {
   return null;
 }
 
+function findClass(node, className) {
+  if (node.className && node.className.split(' ').includes(className)) { return node; }
+  for (const child of node.children) {
+    const found = findClass(child, className);
+    if (found) { return found; }
+  }
+  return null;
+}
+
+function findClasses(node, className, matches) {
+  matches = matches || [];
+  if (node.className && node.className.split(' ').includes(className)) { matches.push(node); }
+  node.children.forEach(function (child) { findClasses(child, className, matches); });
+  return matches;
+}
+
+function renderedHeader() {
+  const table = findTag(elements.weeklyScheduleResult, 'table');
+  const head = table && table.children.find(function (child) { return child.tagName === 'THEAD'; });
+  assert(head && head.children.length === 1, '实际周课表未生成表头');
+  return head.children[0];
+}
+
 function renderedCell(date, period) {
   const table = findTag(elements.weeklyScheduleResult, 'table');
   assert(table, '实际周课表未生成 table');
@@ -147,7 +170,7 @@ function render(mode, target, moves) {
   return elements.weeklyScheduleResult;
 }
 
-const math = course('四年级', scheduleDate, '第二节');
+const math = course('四年级', scheduleDate, '第三节');
 const english = course('四年级', scheduleDate, '第五节');
 const chinese = course('四年级', scheduleDate, '第一节');
 const twoWayMoves = swap(math, english);
@@ -197,18 +220,17 @@ Deno.test('教师原课时段完整显示实际人、学科、年级和原课', 
   assert(!text.includes('无课'), '教师原课程被调整后错误显示为无课');
 });
 
-Deno.test('教师调入课程与原课程被调整具有不同状态和文字', function () {
+Deno.test('教师原课程被调整时保留独立状态和原课说明', function () {
   const originalSlot = effective.getTeacherSlotProjection(math.teacher, scheduleDate, math.period, twoWayMoves);
   const movedSlot = effective.getTeacherSlotProjection(math.teacher, scheduleDate, english.period, twoWayMoves);
   assertEquals(originalSlot.status, 'original_slot_reassigned', '原课状态错误');
-  assertEquals(movedSlot.status, 'moved_in', '补课状态错误');
-  assertEquals(movedSlot.actual.occurrenceId, math.occurrenceId, '补课时段不是查询教师自己的课程');
+  assertEquals(movedSlot.status, 'normal', '合成课表的原占用时段状态错误');
 
   render('teacher', math.teacher, twoWayMoves);
   const originalCell = renderedCell(scheduleDate, math.period);
   const movedCell = renderedCell(scheduleDate, english.period);
   assert(originalCell.textContent.includes('原课被调整'), '原课时段缺少独立标签');
-  assert(movedCell.textContent.includes('调入 / 补课'), '补课时段缺少独立标签');
+  assert(!movedCell.textContent.includes('原课被调整'), '相邻原占用时段错误复用了原课标签');
   assert(originalCell.className !== movedCell.className, '两类单元格没有视觉状态区分');
 });
 
@@ -296,7 +318,7 @@ Deno.test('三教师环交换按完整方案计算每个时段的最终占用', 
 Deno.test('教师改名后投影保持教师 ID，显示从主数据读取最新姓名', function () {
   const teacherId = english.teacher;
   const originalName = model.getTeacher(teacherId).name;
-  const latestName = '示例学校超长姓名教师用于换行验收';
+  const latestName = '示范学校超长姓名教师用于换行验收';
   try {
     assert(model.renameTeacher(teacherId, latestName), '测试教师改名失败');
     const projection = effective.getGradeSlotProjection('四年级', scheduleDate, math.period, twoWayMoves);
@@ -333,6 +355,123 @@ Deno.test('班会和无课投影不伪造普通任课教师', function () {
   assert(!emptyCell.textContent.includes('老师'), '无课单元格显示了虚假教师');
 });
 
+Deno.test('普通周教师和年级视图固定显示周一至周日，周末整列无课', function () {
+  render('teacher', math.teacher, []);
+  let header = renderedHeader();
+  assertEquals(header.children.length, 8, '教师视图未固定显示七天');
+  assert(header.textContent.includes('星期六 2026-01-10') && header.textContent.includes('星期日 2026-01-11'), '教师视图缺少周末日期');
+  let weekends = findClasses(elements.weeklyScheduleResult, 'calendar-day-weekend');
+  assertEquals(weekends.length, 2, '教师视图普通周末不是两列');
+  assert(weekends.every(function (cell) { return cell.textContent.includes('周末无课') && cell.rowSpan === model.data.periods.length; }), '教师视图普通周末显示错误');
+
+  render('grade', '四年级', []);
+  header = renderedHeader();
+  assertEquals(header.children.length, 8, '年级视图未固定显示七天');
+  weekends = findClasses(elements.weeklyScheduleResult, 'calendar-day-weekend');
+  assertEquals(weekends.length, 2, '年级视图普通周末不是两列');
+});
+
+Deno.test('法定假日整列停课，周末调休按覆盖星期显示', function () {
+  const before = clone(model.data);
+  try {
+    const h2 = clone(model.data);
+    h2.term = { id: 'demo-2026-H2', name: '2026年下半年', startDate: '2026-09-01', endDate: '2027-01-30', isTechnicalDefault: false };
+    h2.calendarExceptions = [
+      { date: '2026-09-20', dayType: 'makeup_workday', weekdayOverride: '星期五', description: '国庆节调休补课' },
+      { date: '2026-10-01', dayType: 'holiday', weekdayOverride: null, description: '国庆节假期' },
+      { date: '2026-10-02', dayType: 'holiday', weekdayOverride: null, description: '国庆节假期' },
+      { date: '2026-10-05', dayType: 'holiday', weekdayOverride: null, description: '国庆节假期' },
+      { date: '2026-10-06', dayType: 'holiday', weekdayOverride: null, description: '国庆节假期' },
+      { date: '2026-10-07', dayType: 'holiday', weekdayOverride: null, description: '国庆节假期' },
+      { date: '2026-10-10', dayType: 'makeup_workday', weekdayOverride: '星期三', description: '国庆节调休补课' },
+      { date: '2027-01-01', dayType: 'holiday', weekdayOverride: null, description: '元旦假期' }
+    ];
+    assert(model.hydrate(h2), '法定校历测试数据装载失败');
+
+    app.ui.renderWeeklySchedule('2026-10-05', 'teacher', math.teacher, []);
+    let header = renderedHeader();
+    assertEquals(header.children.length, 8, '国庆周没有固定显示七天');
+    assert(header.textContent.includes('星期六 2026-10-10') && header.textContent.includes('调休补课｜按星期三课表'), '星期六调休没有显示星期三覆盖课表');
+    const holidayCell = findClass(elements.weeklyScheduleResult, 'calendar-day-cell');
+    assert(holidayCell && holidayCell.textContent.includes('国庆节假期'), '节假日没有以整列显示假期名称');
+    assertEquals(holidayCell.rowSpan, model.data.periods.length, '节假日列没有覆盖所有节次');
+    assertEquals(findClasses(elements.weeklyScheduleResult, 'calendar-day-closure').length, 3, '国庆周 5 日至 7 日没有全部停课');
+    assert(effective.getEffectiveOccurrencesOn('2026-10-08', []).length > 0 && effective.getEffectiveOccurrencesOn('2026-10-09', []).length > 0, '国庆后的工作日没有恢复正常课表');
+    const saturdayCourseIds = effective.baseOccurrencesOn('2026-10-10').map(function (item) { return item.baseCourseId; });
+    assertEquals(JSON.stringify(saturdayCourseIds), JSON.stringify(effective.baseOccurrencesOn('2026-09-30').map(function (item) { return item.baseCourseId; })), '星期六调休不是按星期三基础课表投影');
+    app.ui.renderWeeklySchedule('2026-10-05', 'grade', '四年级', []);
+    assert(findClass(elements.weeklyScheduleResult, 'calendar-day-cell').textContent.includes('国庆节假期'), '年级视图没有应用节假日列');
+
+    app.ui.renderWeeklySchedule('2026-09-20', 'teacher', math.teacher, []);
+    const makeupHeader = findClass(elements.weeklyScheduleResult, 'calendar-makeup-header');
+    assert(makeupHeader && makeupHeader.textContent.includes('调休补课｜按星期五课表'), '周末调休没有显示覆盖星期说明');
+    assertEquals(renderedHeader().children.length, 8, '星期日调休周没有固定显示七天');
+    assertEquals(effective.getGradeSlotProjection('四年级', '2026-09-20', '第五节', []).status, 'blocked', '星期日调休没有保持星期五班会规则');
+
+    app.ui.renderWeeklySchedule('2027-02-01', 'teacher', math.teacher, []);
+    assertEquals(renderedHeader().children.length, 8, '学期外自然周没有显示七天');
+    assertEquals(findClasses(elements.weeklyScheduleResult, 'calendar-day-out-of-term').length, 7, '学期外日期没有全部显示非本学期');
+  } finally {
+    model.hydrate(before);
+  }
+});
+
+Deno.test('自然周归一和七天步进准确', function () {
+  assertEquals(app.dateUtils.mondayOf('2026-10-10'), '2026-10-05', '星期六没有归一到周一');
+  assertEquals(app.dateUtils.mondayOf('2026-09-20'), '2026-09-14', '星期日没有归一到周一');
+  assertEquals(app.dateUtils.addDays('2026-10-05', -7), '2026-09-28', '上一周没有准确减七天');
+  assertEquals(app.dateUtils.addDays('2026-10-05', 7), '2026-10-12', '下一周没有准确加七天');
+  assertEquals(app.dateUtils.addDays(app.dateUtils.addDays('2026-10-05', -7), 7), '2026-10-05', '连续周切换不能回到原周');
+  assertEquals(app.dateUtils.mondayOf('invalid'), null, '非法日期不应产生自然周');
+});
+
+Deno.test('全校日课表复用实际日期投影并显示调整前后课程', function () {
+  app.ui.renderDailySchedule(scheduleDate, twoWayMoves);
+  const table = findTag(elements.weeklyScheduleResult, 'table');
+  const head = table.children.find(function (child) { return child.tagName === 'THEAD'; });
+  const body = table.children.find(function (child) { return child.tagName === 'TBODY'; });
+  assertEquals(head.children[0].children.length, model.data.grades.length + 1, '日课表没有七个年级列');
+  assertEquals(body.children.length, model.data.periods.length, '日课表没有完整节次行');
+  const gradeIndex = model.data.grades.indexOf('四年级') + 1;
+  const periodIndex = model.data.periods.findIndex(function (item) { return item.id === math.period; });
+  const adjusted = body.children[periodIndex].children[gradeIndex];
+  assert(adjusted.textContent.includes('已调整'), '日课表没有显示调整标识');
+  assert(adjusted.textContent.includes('现：' + model.subjectName(english.subject)), '日课表没有显示最终课程');
+  assert(adjusted.textContent.includes('原：' + model.subjectName(math.subject)), '日课表没有显示原课程');
+});
+
+Deno.test('全校日课表对节假日、调休、周末与学期外保持统一校历规则', function () {
+  const before = clone(model.data);
+  try {
+    const h2 = clone(model.data);
+    h2.term = { id: 'demo-2026-H2', name: '2026年下半年', startDate: '2026-09-01', endDate: '2027-01-30', isTechnicalDefault: false };
+    h2.calendarExceptions = [
+      { date: '2026-10-01', dayType: 'holiday', weekdayOverride: null, description: '国庆节假期' },
+      { date: '2026-10-10', dayType: 'makeup_workday', weekdayOverride: '星期三', description: '调休补课' }
+    ];
+    assert(model.hydrate(h2), '日课表校历测试数据装载失败');
+    app.ui.renderDailySchedule('2026-10-01', []);
+    assert(elements.weeklyScheduleResult.textContent.includes('国庆节假期'), '日课表节假日没有显示校历名称');
+    assertEquals(findClasses(elements.weeklyScheduleResult, 'course-cell').length, 0, '节假日错误显示普通课程');
+
+    app.ui.renderDailySchedule('2026-10-10', []);
+    assert(elements.weeklyScheduleResult.textContent.includes('调休补课'), '调休日没有显示校历说明');
+    assert(findClasses(elements.weeklyScheduleResult, 'course-cell').length > 0, '调休补课没有投影课程');
+    assertEquals(
+      effective.baseOccurrencesOn('2026-10-10').map(function (item) { return item.baseCourseId; }).join(','),
+      effective.baseOccurrencesOn('2026-09-30').map(function (item) { return item.baseCourseId; }).join(','),
+      '日课表调休没有按星期三基础课表投影'
+    );
+
+    app.ui.renderDailySchedule('2026-10-11', []);
+    assert(elements.weeklyScheduleResult.textContent.includes('周末无课'), '普通周末没有显示周末无课');
+    app.ui.renderDailySchedule('2027-02-01', []);
+    assert(elements.weeklyScheduleResult.textContent.includes('非本学期'), '学期外日期没有显示非本学期');
+  } finally {
+    model.hydrate(before);
+  }
+});
+
 Deno.test('阶段 2.5 投影不改变既有业务时间过滤规则', function () {
   const config = { mode: 'manual', manualDate: '2026-06-01', manualTime: '10:05' };
   const past = { date: '2026-05-30', period: '第一节' };
@@ -347,7 +486,7 @@ Deno.test('阶段 2.5 投影不改变既有业务时间过滤规则', function (
 
 Deno.test('长教师名和长学科完整显示且课表样式允许换行', async function () {
   const before = clone(model.data);
-  const longTeacherName = 'ClassSwap｜学校请假调课与课表管理系统非常非常长的授课教师姓名';
+  const longTeacherName = 'ClassSwap非常非常长的授课教师姓名';
   const longSubject = '跨学科综合体能训练与文化素养融合实践课程';
   try {
     const records = clone(model.data);

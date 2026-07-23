@@ -1,96 +1,85 @@
 # ClassSwap
 
-A local-first school timetable adjustment and semester management system.
+**ClassSwap 是一个本机运行的学校请假调课与课表管理系统。** 它以广东地区某义务教育阶段学校的典型教务流程为原型，帮助教务人员在教师请假后组织可核对的人工调课，并把课表、版本、台账和审计放在同一条可追溯链路中。
 
-ClassSwap is a local-first scheduling application for handling teacher leave, constraint-based course exchanges, effective timetable projection, audit trails, portable backups, and transactional semester imports.
+本公开演示版的教师、课程、请假、校历、版本、审计和学期 ZIP 均为确定性生成的**合成数据**。它用于理解产品设计、体验完整流程和评审实现，不是任何学校的运行数据、官方系统或多校部署证明。
 
-ClassSwap 是一个本机运行的学校请假调课与课表管理系统。仓库仅提供可重复生成的合成演示数据，不包含真实学校、教师、请假、课表、操作日志或备份。
+## 为什么需要它
 
-## 文档索引
+教师临时请假不是简单登记“谁代课”：课程的教师、学科、年级、日期、节次、校历、禁用时段和既有安排必须一起核对。手工协调容易遗漏冲突，也难以说明某次调整为何生效、后来为何撤销。
 
-- [用户手册](docs/USER_GUIDE.md)
-- [数据模板指南](docs/DATA_TEMPLATE_GUIDE.md)
-- [本地部署](docs/LOCAL_DEPLOYMENT.md)
-- [备份与恢复](docs/BACKUP_AND_RECOVERY.md)
-- [维护指南](docs/MAINTENANCE.md)
-- [业务规则](docs/BUSINESS_RULES.md)
-- [数据库结构](docs/DATABASE_SCHEMA.md)
-- [API](docs/API.md)
-- [测试指南](docs/TESTING.md)
+ClassSwap 将候选调课、人工确认、实际课表和统计建立在同一份 SQLite 业务事实之上。系统给出受约束的候选方案，最终是否采用始终由教务人员人工确认；搜索有边界，不承诺找到全局最优方案。
 
-## 功能概览
+## 核心能力
 
-- 多教师请假批次与约束求解。
-- 草稿、确定和撤销，以及最终实际课表投影。
-- SQLite 共享存储与 revision 冲突保护。
-- 操作审计、便携式完整备份和恢复。
-- 空白学期模板、当前演示学期参考模板与事务化导入。
+**请假与方案**
 
-## 架构
+- 单人或多人批次请假，区分因私/因公、原因和备注。
+- 生成符合能力、时间、冲突、班会和校历约束的候选方案，支持交换与环交换。
+- 保存草稿、确认版本、追加式撤销；只有确认后的当前有效 `activeMoves` 影响实际课表和统计。
 
-```text
-Browser UI
-  -> JavaScript storage adapter / API client
-  -> Python HTTP server
-  -> SQLite
-```
+**实际课表与校历**
+
+- 按教师、按年级的固定周一至周日课表，以及全校日课表。
+- 显示调整前/后的课程，支持节假日、停课、考试、活动日和周末调休补课。
+- 统一使用 `Asia/Shanghai` 显示用户可见时间；版本名称形如 `2026-08-23 16:00（V1）`。
+
+**学期、追溯与维护**
+
+- 标准学期 ZIP 校验、差异预览、自动备份、inactive 导入、激活、撤回和安全删除。
+- 请假明细台账、可展开课程明细、请假/缺席统计、协同调课统计、筛选排序和三类 UTF-8 BOM CSV。
+- 完整 SQLite 迁移包、追加式操作日志、schema 迁移和完整性保护。
 
 ## 快速启动
 
-需要 Python 3.9+，无需安装第三方 Python 包或前端依赖。
-
-macOS：
+需要 Python 3.9 或更高版本。macOS 可运行：
 
 ```bash
 ./start.command
 ```
 
-Windows：
+打开 <http://127.0.0.1:8766/>。服务仅监听 `127.0.0.1`，运行身份为 `classswap-public-demo` / `public-demo`，浏览器存储前缀为 `classswap_public_demo_v1`，本机数据库路径为 `runtime/classswap_demo.sqlite3`。
 
-```bat
-start.bat
-```
+服务不需要 Node.js、联网安装或其他项目目录。直接用 Python 启动、端口占用处理和健康检查见[部署与运行](docs/LOCAL_DEPLOYMENT.md)。
 
-打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。服务只绑定本机回环地址；不要直接暴露到公网。
+## 推荐体验路线
 
-## 测试
+1. 在“数据设置”选择“恢复合成演示数据”，获得含 H2 校历、请假、草稿、确认与撤销历史的可重复现场。
+2. 在“实际课表”切换教师、年级和日课表，查看七天列、节假日、调休补课及调整前后课程。
+3. 在“请假调课”录入请假批次，生成候选并保存草稿；再在“草稿与版本”确认或撤销。
+4. 回到实际课表核对当前有效版本，在“请假记录与统计”查看台账、课程明细、统计和 CSV。
+5. 随时恢复完整演示现场或 H1 空白基线，开始下一轮体验。
 
-```bash
-python3 -m compileall -q server server_tests
-python3 -m unittest discover -s server_tests -v
-deno check js/*.js tests/*.js
-deno run --allow-read tests/command-runner.js
-deno run --allow-read tests/shared-storage-tests.js
-deno test --allow-read tests/effective-timetable-tests.js tests/session-context-tests.js tests/semester-runtime-tests.js
-deno run --allow-read tests/migration-check.js
-deno run --allow-read tests/school-name-scan.js
-```
+完整的逐步操作、预期观察点和恢复方式见[公开演示体验路线](docs/DEMO_WALKTHROUGH.md)。两种重置入口和数据边界见[公开合成演示](docs/PUBLIC_DEMO.md)。
 
-页面集成测试使用正式服务和浏览器打开 `http://127.0.0.1:8765/tests/integration-runner.html`。完整测试矩阵见 [测试指南](docs/TESTING.md)。
-
-## 项目结构
+## 架构与验证
 
 ```text
-data/           Canonical synthetic demonstration seed
-docs/           User, operation, API, and testing documentation
-js/             Browser application and scheduling logic
-server/         Python HTTP service, SQLite, backup, and import code
-server_tests/   Python, SQLite, and API tests
-tests/          JavaScript and page integration tests
-tools/          Deterministic seed generation tools
+浏览器 JavaScript UI
+  -> 本机 HTTP API
+  -> Python 服务（事务、导入、统计、审计、备份）
+  -> SQLite（schema 4）
 ```
 
-## 数据隐私
+前端负责交互、具体日期课表投影和北京时间展示；Python 服务负责 HTTP 边界、SQLite 事务、学期 ZIP 生命周期、备份恢复和统计推导。草稿不改变实际课表，确认版本的 `activeMoves` 是实际课表和统计共同使用的当前事实。
 
-公开仓库使用 17 位合成教师、14 个通用学科、7 个通用年级和 168 条合成基础课程。运行产生的 SQLite、WAL/SHM、备份、导出、日志和导入文件均被 Git 忽略。
+当前公开发行版已覆盖 Python 服务端、Deno 核心逻辑、实际课表/校历、北京时间、统计 CSV、运行身份、页面 bootstrap、合成演示重置和 SQLite 完整性检查。详细架构和可复现验证见[项目全景规格与复现手册](docs/PROJECT_SPECIFICATION_AND_REPRODUCTION.md)与[测试与验收](docs/TESTING.md)。
 
-## 已知限制
+## 公开版边界与隐私
 
-- 服务默认仅监听 `127.0.0.1`。
-- 没有认证、权限隔离或审批流，操作者字段仅用于追踪。
-- 不提供公网、局域网远程或移动端访问。
-- 仅接受版本化 CSV/ZIP 模板，不识别任意 Excel 文件。
+- 仅用于本机公开合成演示，不提供远程访问、账号认证、权限审批、真实业务迁移或任意 Excel 识别。
+- 不要将 SQLite、WAL/SHM、备份、导入导出文件、日志、环境变量、设备信息或真实业务资料加入仓库。
+- 合成 fixture 可以留在 Git；运行产生的数据库和备份必须保持忽略。
+- 公开发行版的功能映射和明确排除项见[脱敏映射清单](docs/SANITIZATION_MAPPING.md)，完整隐私边界见[隐私与 Git 边界](docs/PRIVACY_AND_GIT.md)。
 
-## License
+## 文档导航
 
-[MIT](LICENSE), Copyright (c) 2026 Shuhong.
+| 读者 | 从这里开始 |
+| --- | --- |
+| 首次使用者、招聘方和评审者 | [公开演示体验路线](docs/DEMO_WALKTHROUGH.md)、[项目全景规格与复现手册](docs/PROJECT_SPECIFICATION_AND_REPRODUCTION.md) |
+| 教务操作人员 | [用户操作手册](docs/USER_GUIDE.md)、[实际课表](docs/ACTUAL_TIMETABLE.md)、[请假台账与统计](docs/LEAVE_LEDGER_AND_STATISTICS.md) |
+| 模板制作者 | [学期 ZIP 模板指南](docs/DATA_TEMPLATE_GUIDE.md)、[合成 fixture 说明](fixtures/README.md) |
+| 部署与维护人员 | [部署与运行](docs/LOCAL_DEPLOYMENT.md)、[备份与恢复](docs/BACKUP_AND_RECOVERY.md)、[维护指南](docs/MAINTENANCE.md) |
+| 开发者 | [架构说明](docs/ARCHITECTURE.md)、[业务规则](docs/BUSINESS_RULES.md)、[数据库结构](docs/DATABASE_SCHEMA.md)、[HTTP API](docs/API.md) |
+
+全部专题文档按角色组织在[文档索引](docs/README.md)。

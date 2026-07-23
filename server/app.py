@@ -26,15 +26,28 @@ from .semester_templates import (
     build_blank_template_zip,
     build_current_semester_reference_zip,
 )
+from tools.reset_public_demo import reset_public_baseline, reset_public_demo
 from .state_store import (
     ExistingDataError,
     RevisionConflictError,
     StateStore,
     StateValidationError,
 )
+from .statistics import StatisticsService
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+APP_IDENTITY = "classswap-public-demo"
+ENVIRONMENT = "public-demo"
+RUNTIME_PROFILES = {
+    "public-demo": {
+        "app_identity": APP_IDENTITY,
+        "environment": ENVIRONMENT,
+        "storage_prefix": "classswap_public_demo_v1",
+        "display_name": "ClassSwap 公开合成演示",
+        "banner": "公开合成演示环境｜恢复操作只影响本地演示数据",
+    },
+}
 PUBLIC_DIRECTORIES = {"js", "styles", "tests"}
 MAX_JSON_BODY = 8 * 1024 * 1024
 MAX_BACKUP_BODY = 128 * 1024 * 1024
@@ -67,6 +80,8 @@ _AUDIT_OBJECT_BY_ACTION = {
     "semester_import_validated": "semester_import",
     "semester_imported": "semester",
     "semester_activated": "semester",
+    "semester_activation_reverted": "semester",
+    "semester_deleted": "semester",
 }
 
 _AUDIT_ACTIONS_BY_PATH = {
@@ -91,6 +106,8 @@ _AUDIT_ACTIONS_BY_PATH = {
     "/api/semester-import/copy-current": {"semester_import_validated"},
     "/api/semester-import/commit": {"semester_imported"},
     "/api/semester-import/activate": {"semester_activated"},
+    "/api/semester-import/rollback-activation": {"semester_activation_reverted"},
+    "/api/semester-import/delete": {"semester_deleted"},
 }
 
 
@@ -116,12 +133,15 @@ class LocalSchedulerServer(ThreadingHTTPServer):
         handler,
         database: Database,
         state_store: StateStore,
+        runtime_identity: dict[str, str],
     ) -> None:
         self.database = database
         self.state_store = state_store
+        self.runtime_identity = runtime_identity
         self.audit_log = AuditLog(database)
         self.backup_manager = PortableBackupManager(database.path)
         self.semester_import = SemesterImportService(database, self.backup_manager)
+        self.statistics = StatisticsService(database)
         super().__init__(address, handler)
 
 
@@ -135,6 +155,13 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
         if not allowed:
             write_error(self, HTTPStatus.FORBIDDEN, "untrusted_origin", "拒绝不可信来源的写请求。")
         return allowed
+
+    def _identity_allowed(self) -> bool:
+        supplied = self.headers.get("X-App-Identity", "").strip()
+        if supplied and supplied != self.server.runtime_identity["app_identity"]:
+            write_error(self, HTTPStatus.CONFLICT, "app_identity_mismatch", "当前页面与本地后端不是同一项目，已拒绝写入。")
+            return False
+        return True
 
     def _audit_context(self) -> AuditContext:
         request_id = self.headers.get("X-Request-Id", "").strip() or None
@@ -231,13 +258,34 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
     def _route_get(self) -> bool:
         path = urlsplit(self.path).path
         if path == "/api/health":
-            write_json(self, {"ok": True, "status": "ok", "database": "ok", "schema_version": self.server.database.schema_version()})
+            write_json(self, {
+                "ok": True,
+                "status": "ok",
+                "database": "ok",
+                "schema_version": self.server.database.schema_version(),
+                "app_identity": self.server.runtime_identity["app_identity"],
+                "environment": self.server.runtime_identity["environment"],
+            })
+            return True
+        if path == "/api/runtime-identity":
+            write_json(self, {"ok": True, **self.server.runtime_identity})
             return True
         if path == "/api/meta":
             write_json(self, {"ok": True, "application_version": APPLICATION_VERSION, "schema_version": self.server.database.schema_version(), "data_revision": self.server.database.data_revision(), "active_semester_id": self.server.database.active_semester_id(), "storage": "sqlite"})
             return True
         if path == "/api/state":
             write_json(self, self.server.state_store.read_snapshot())
+            return True
+        if path == "/api/semester-import/activation-status":
+            write_json(self, self.server.semester_import.activation_status())
+            return True
+        if path == "/api/statistics":
+            query = parse_qs(urlsplit(self.path).query)
+            filters = {key: values[0] for key, values in query.items() if values}
+            try:
+                write_json(self, self.server.statistics.report(filters))
+            except ValueError as error:
+                write_error(self, HTTPStatus.BAD_REQUEST, "invalid_statistics_filter", str(error))
             return True
         if path == "/api/export/business":
             snapshot = self.server.state_store.read_snapshot()
@@ -429,7 +477,7 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
             self,
             package_path.read_bytes(),
             content_type="application/zip",
-            filename=f"classswap-{backup_id}.zip",
+            filename=f"classswap-public-demo-{backup_id}.zip",
         )
 
     def _registered_identity(self, context: AuditContext) -> dict:
@@ -621,6 +669,8 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
     def _route_write(self) -> None:
         if not self._origin_allowed():
             return
+        if not self._identity_allowed():
+            return
         context = None
         event = None
         try:
@@ -650,6 +700,28 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
                 write_json(self, {**result, "valid": result["ok"], "ok": True})
                 return
             payload = self._read_json()
+            if self.command == "POST" and path == "/api/public-demo/reset-baseline":
+                if self.server.runtime_identity["environment"] != "public-demo":
+                    write_error(self, HTTPStatus.NOT_FOUND, "not_found", "未找到该写入 API。")
+                    return
+                if payload.get("confirm_reset") is not True:
+                    raise StateValidationError("必须明确确认恢复合成空白基线。")
+                result = reset_public_baseline(
+                    self.server.database.path.parent, database=self.server.database
+                )
+                write_json(self, {"ok": True, "public_reset": result, "data_revision": self.server.database.data_revision()})
+                return
+            if self.command == "POST" and path == "/api/public-demo/reset-demo":
+                if self.server.runtime_identity["environment"] != "public-demo":
+                    write_error(self, HTTPStatus.NOT_FOUND, "not_found", "未找到该写入 API。")
+                    return
+                if payload.get("confirm_reset") is not True:
+                    raise StateValidationError("必须明确确认恢复合成演示现场。")
+                result = reset_public_demo(
+                    self.server.database.path.parent, database=self.server.database
+                )
+                write_json(self, {"ok": True, "public_reset": result, "data_revision": self.server.database.data_revision()})
+                return
             if self.command == "POST" and path in {
                 "/api/semester-import/validate-files",
                 "/api/semester-import/copy-current",
@@ -725,6 +797,9 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
                     raise StateValidationError("semester_id 不能为空。")
                 previous_revision = self._expected_revision(payload)
                 result = self.server.semester_import.activate(semester_id, previous_revision)
+                metadata = {**event.get("metadata", {}), "backup_id": result["backup_id"]}
+                if result.get("activation"):
+                    metadata["activation_id"] = result["activation"]["activation_id"]
                 self.server.audit_log.record(
                     context,
                     action_type=event["action_type"],
@@ -734,7 +809,50 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
                     previous_revision=previous_revision,
                     new_revision=result["data_revision"],
                     change_summary="激活新学期",
-                    metadata=event.get("metadata", {}),
+                    metadata=metadata,
+                )
+                write_json(self, result)
+                return
+            if self.command == "POST" and path == "/api/semester-import/rollback-activation":
+                event = self._audit_event(payload, path, action_type="semester_activation_reverted", object_type="semester")
+                activation_id = payload.get("activation_id")
+                if not isinstance(activation_id, str) or not activation_id:
+                    raise StateValidationError("activation_id 不能为空。")
+                previous_revision = self._expected_revision(payload)
+                result = self.server.semester_import.rollback_activation(activation_id, previous_revision)
+                restored_id = result["activation"]["previous_semester"]["semester_id"]
+                self.server.audit_log.record(
+                    context,
+                    action_type=event["action_type"],
+                    object_type=event["object_type"],
+                    object_id=restored_id,
+                    success=True,
+                    previous_revision=previous_revision,
+                    new_revision=result["data_revision"],
+                    change_summary="撤回新学期激活并恢复上一学期",
+                    metadata={**event.get("metadata", {}), "backup_id": result["backup_id"], "activation_id": activation_id},
+                )
+                write_json(self, result)
+                return
+            if self.command == "POST" and path == "/api/semester-import/delete":
+                event = self._audit_event(payload, path, action_type="semester_deleted", object_type="semester")
+                semester_id = payload.get("semester_id")
+                if not isinstance(semester_id, str) or not semester_id:
+                    raise StateValidationError("semester_id 不能为空。")
+                previous_revision = self._expected_revision(payload)
+                result = self.server.semester_import.delete_semester(
+                    semester_id, payload.get("confirmation_semester_id"), previous_revision
+                )
+                self.server.audit_log.record(
+                    context,
+                    action_type=event["action_type"],
+                    object_type=event["object_type"],
+                    object_id=semester_id,
+                    success=True,
+                    previous_revision=previous_revision,
+                    new_revision=result["data_revision"],
+                    change_summary="删除无业务历史的未激活学期",
+                    metadata={**event.get("metadata", {}), "backup_id": result["backup_id"]},
                 )
                 write_json(self, result)
                 return
@@ -877,26 +995,37 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), format % args))
 
 
-def create_server(host: str, port: int, data_dir: Path, root: Path = PROJECT_ROOT) -> LocalSchedulerServer:
-    database = Database(Path(data_dir) / "course_scheduler.sqlite3", root / "data" / "seed.json")
+def create_server(
+    host: str,
+    port: int,
+    data_dir: Path,
+    root: Path = PROJECT_ROOT,
+    runtime_profile: str = "public-demo",
+) -> LocalSchedulerServer:
+    if runtime_profile not in RUNTIME_PROFILES:
+        raise ValueError(f"未知运行配置：{runtime_profile}")
+    database = Database(Path(data_dir) / "classswap_demo.sqlite3", root / "data" / "seed.json")
     database.initialize()
     state_store = StateStore(database)
     handler = partial(SchedulerHandler, directory=str(root))
-    return LocalSchedulerServer((host, port), handler, database, state_store)
+    return LocalSchedulerServer(
+        (host, port), handler, database, state_store, RUNTIME_PROFILES[runtime_profile]
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="ClassSwap本地主机服务")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    parser.add_argument("--port", type=int, default=8766, help="监听端口，默认 8766")
     parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "runtime", help="SQLite 数据目录")
+    parser.add_argument("--runtime-profile", choices=sorted(RUNTIME_PROFILES), default="public-demo", help="运行环境配置")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        server = create_server(args.host, args.port, args.data_dir)
+        server = create_server(args.host, args.port, args.data_dir, runtime_profile=args.runtime_profile)
     except DatabaseCompatibilityError as error:
         print(f"数据库版本不兼容：{error}", file=sys.stderr)
         return 3
@@ -907,8 +1036,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"无法启动本地服务：{error}", file=sys.stderr)
         return 2
     address = f"http://{args.host}:{args.port}/"
-    print(f"ClassSwap已启动：{address}")
-    print(f"数据库：{server.database.path}")
+    print(f"项目类型：{server.runtime_identity['display_name']}")
+    if server.runtime_identity["banner"]:
+        print(server.runtime_identity["banner"])
+    print(f"端口：{args.port}")
+    print(f"访问地址：{address}")
+    print(f"数据库路径：{server.database.path}")
     print("按 Ctrl+C 正常停止。")
     try:
         server.serve_forever(poll_interval=0.25)

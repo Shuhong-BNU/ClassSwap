@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate deterministic, synthetic demonstration data for ClassSwap."""
+"""Generate deterministic, entirely synthetic ClassSwap seed data."""
 
 from __future__ import annotations
 
@@ -42,44 +42,33 @@ def build_seed() -> dict:
     courses = []
     for grade_index, grade in enumerate(GRADES):
         for slot_index, (weekday, period) in enumerate(slots):
-            teacher_index = (grade_index + slot_index * 7) % len(teachers)
-            courses.append(
-                {
-                    "id": f"demo-course-{len(courses) + 1:03d}",
-                    "teacher": teachers[teacher_index]["id"],
-                    "subject": SUBJECTS[(grade_index * 3 + slot_index) % len(SUBJECTS)],
-                    "grade": grade,
-                    "weekday": weekday,
-                    "period": period,
-                }
-            )
+            courses.append({
+                "id": f"demo-course-{len(courses) + 1:03d}",
+                "teacher": teachers[(grade_index + slot_index * 7) % len(teachers)]["id"],
+                "subject": SUBJECTS[(grade_index * 3 + slot_index) % len(SUBJECTS)],
+                "grade": grade,
+                "weekday": weekday,
+                "period": period,
+            })
     return {
         "term": {
-            "id": "demo-2026-H1",
-            "name": "2026 演示学期",
-            "status": "current",
-            "startDate": "2026-01-01",
-            "endDate": "2026-06-30",
+            "id": "demo-2026-H1", "name": "ClassSwap 2026 上半年演示学期",
+            "status": "current", "startDate": "2026-01-01", "endDate": "2026-06-30",
             "isTechnicalDefault": True,
         },
-        "weekdays": WEEKDAYS,
-        "periods": PERIODS,
-        "subjects": SUBJECTS,
-        "grades": GRADES,
-        "teachers": teachers,
-        "courses": courses,
+        "weekdays": WEEKDAYS, "periods": PERIODS, "subjects": SUBJECTS, "grades": GRADES,
+        "teachers": teachers, "courses": courses,
         "unavailableSlots": [{"weekday": "星期五", "period": "第五节", "label": "班会课"}],
-        "seedVersion": "classswap-demo-1",
+        "seedVersion": "classswap-public-demo-v2",
     }
 
 
 def write_initial_data(seed: dict) -> None:
     payload = json.dumps(seed, ensure_ascii=False, indent=2)
     INITIAL_DATA_PATH.write_text(
-        "// Generated from data/seed.json by tools/generate-initial-data.py.\n"
+        "// Generated from data/seed.json by tools/generate-demo-data.py.\n"
         "// Do not edit this derived file by hand.\n"
-        "(function (app) {\n"
-        "  'use strict';\n\n"
+        "(function (app) {\n  'use strict';\n\n"
         f"  app.initialData = {payload};\n"
         "}(window.CourseScheduler));\n",
         encoding="utf-8",
@@ -88,8 +77,8 @@ def write_initial_data(seed: dict) -> None:
 
 def main() -> None:
     seed = build_seed()
-    if len(seed["courses"]) != 168:
-        raise RuntimeError("The demonstration timetable must contain 168 courses.")
+    if len(seed["teachers"]) != 17 or len(seed["courses"]) != 168:
+        raise RuntimeError("Synthetic public seed must contain 17 teachers and 168 courses.")
     SEED_PATH.write_text(json.dumps(seed, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     write_initial_data(seed)
 

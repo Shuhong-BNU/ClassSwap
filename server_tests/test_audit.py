@@ -23,20 +23,20 @@ class AuditLogTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.database = Database(
-            Path(self.temporary.name) / "course_scheduler.sqlite3",
+            Path(self.temporary.name) / "classswap_demo.sqlite3",
             ROOT / "data" / "seed.json",
         )
         self.database.initialize()
         self.audit = AuditLog(self.database)
 
     def test_first_operator_and_device_registration_are_upserts(self) -> None:
-        operator = self.audit.register_operator("operator-001", "教师示例")
+        operator = self.audit.register_operator("operator-001", "teacher-04")
         device = self.audit.register_device(
             "device-edge-001", "办公室 Edge", user_agent="Edge test agent"
         )
 
         self.assertEqual(operator["operator_id"], "operator-001")
-        self.assertEqual(operator["name"], "教师示例")
+        self.assertEqual(operator["name"], "teacher-04")
         self.assertTrue(operator["active"])
         self.assertTrue(operator["created_at_utc"].endswith("Z"))
         self.assertEqual(device["device_id"], "device-edge-001")
@@ -119,20 +119,19 @@ class AuditLogTests(unittest.TestCase):
         )
 
     def test_audit_time_is_server_utc_and_displays_as_shanghai(self) -> None:
-        event = self.audit.record(
-            AuditContext(request_id="request-time-001"),
-            action_type="plan_generated",
-            object_type="plan",
-            success=True,
-        )
+        with patch("server.audit.utc_now", return_value="2026-07-23T04:06:44Z"):
+            event = self.audit.record(
+                AuditContext(request_id="request-time-001"),
+                action_type="plan_generated",
+                object_type="plan",
+                success=True,
+            )
 
         utc_time = datetime.fromisoformat(event["server_time_utc"].replace("Z", "+00:00"))
-        display_time = datetime.fromisoformat(event["display_time"])
         self.assertTrue(event["server_time_utc"].endswith("Z"))
         self.assertEqual(utc_time.utcoffset().total_seconds(), 0)
         self.assertEqual(event["display_timezone"], DISPLAY_TIMEZONE)
-        self.assertEqual(display_time.utcoffset().total_seconds(), 8 * 60 * 60)
-        self.assertEqual(display_time.timestamp(), utc_time.timestamp())
+        self.assertEqual(event["display_time"], "2026-07-23 12:06:44（北京时间）")
 
     def test_success_failure_fields_and_newest_first_append_only_listing(self) -> None:
         context = AuditContext(request_id="request-listing-001")

@@ -1,4 +1,4 @@
-// Generated from data/seed.json by tools/generate-initial-data.py.
+// Generated from data/seed.json by tools/generate-demo-data.py.
 // Do not edit this derived file by hand.
 (function (app) {
   'use strict';
@@ -6,7 +6,7 @@
   app.initialData = {
   "term": {
     "id": "demo-2026-H1",
-    "name": "2026 演示学期",
+    "name": "ClassSwap 2026 上半年演示学期",
     "status": "current",
     "startDate": "2026-01-01",
     "endDate": "2026-06-30",
@@ -1594,6 +1594,6 @@
       "label": "班会课"
     }
   ],
-  "seedVersion": "classswap-demo-1"
+  "seedVersion": "classswap-public-demo-v2"
 };
 }(window.CourseScheduler));

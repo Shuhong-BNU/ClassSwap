@@ -1,13 +1,16 @@
 (function (app, global) {
   'use strict';
 
-  var STORAGE_KEY = 'classswap-session-v1';
   var SCHEMA_VERSION = 1;
   var MAX_ID_LENGTH = 128;
   var MAX_NAME_LENGTH = 100;
   var issuedIds = Object.create(null);
   var fallbackCounter = 0;
   var defaultContext = null;
+
+  function storageKey() {
+    return ((app.runtimeIdentity && app.runtimeIdentity.storagePrefix) || 'classswap_public_demo_v1') + ':session';
+  }
 
   function isObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -35,7 +38,7 @@
   function readStorage(storage) {
     if (!storage) { return null; }
     try {
-      return storage.getItem(STORAGE_KEY);
+      return storage.getItem(storageKey());
     } catch (_error) {
       return null;
     }
@@ -44,7 +47,7 @@
   function writeStorage(storage, record) {
     if (!storage) { return false; }
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(record));
+      storage.setItem(storageKey(), JSON.stringify(record));
       return true;
     } catch (_error) {
       return false;
@@ -237,6 +240,12 @@
       return setOperator(null, '');
     }
 
+    function clear() {
+      record = null;
+      if (!storage) { return; }
+      try { storage.removeItem(storageKey()); } catch (_error) { /* best effort */ }
+    }
+
     function requestContext() {
       var current = ensureRecord();
       if (!current) { return null; }
@@ -257,12 +266,13 @@
 
     return {
       isShared: shared,
-      storageKey: STORAGE_KEY,
+      storageKey: storageKey(),
       deviceIdIsAuthentication: false,
       getSession: session,
       setDeviceName: setDeviceName,
       setOperator: setOperator,
       clearOperator: clearOperator,
+      clear: clear,
       configure: configure,
       buildRequestContext: requestContext
     };
@@ -279,7 +289,6 @@
   }
 
   app.sessionContext = {
-    key: STORAGE_KEY,
     schemaVersion: SCHEMA_VERSION,
     deviceIdIsAuthentication: false,
     create: create,
@@ -287,7 +296,9 @@
     setDeviceName: function (name) { return getDefault().setDeviceName(name); },
     setOperator: function (operator, name) { return getDefault().setOperator(operator, name); },
     clearOperator: function () { return getDefault().clearOperator(); },
+    clear: function () { return getDefault().clear(); },
     configure: function (metadata) { return getDefault().configure(metadata); },
     buildRequestContext: function () { return getDefault().buildRequestContext(); }
   };
+  Object.defineProperty(app.sessionContext, 'key', { get: storageKey });
 }(window.CourseScheduler, window));

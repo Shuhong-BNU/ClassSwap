@@ -73,6 +73,15 @@ def _require_text_list(value: Any, field: str) -> list[str]:
     return items
 
 
+def _normalize_legacy_leave_classification(state: dict[str, Any]) -> dict[str, Any]:
+    """Keep imported pre-classification leave records explicitly unclassified."""
+    for leave in state.get("leaveRequests", []):
+        if isinstance(leave, dict):
+            leave.setdefault("leaveType", "unclassified")
+            leave.setdefault("reasonCode", "")
+    return state
+
+
 class StateStore:
     def __init__(self, database: Database) -> None:
         self.database = database
@@ -96,7 +105,7 @@ class StateStore:
             """
         ).fetchone()
         if not semester:
-            raise StateValidationError("数据库中没有活动学期。")
+            return self._empty_model_data(connection)
         semester_id = semester["semester_id"]
         weekdays_row = connection.execute(
             "SELECT value FROM app_meta WHERE key='weekdays_json'"
@@ -107,7 +116,8 @@ class StateStore:
             row[0]
             for row in connection.execute(
                 """
-                SELECT teacher_id FROM weekly_courses WHERE semester_id=? AND status='active'
+                SELECT teacher_id FROM teachers WHERE status='active'
+                UNION SELECT teacher_id FROM weekly_courses WHERE semester_id=? AND status='active'
                 UNION SELECT teacher_id FROM teacher_capabilities WHERE semester_id=? AND enabled=1
                 UNION SELECT teacher_id FROM teacher_subject_overrides WHERE semester_id=? AND enabled=1
                 UNION SELECT teacher_id FROM teacher_grade_overrides WHERE semester_id=? AND enabled=1
@@ -211,8 +221,10 @@ class StateStore:
                 """
                 SELECT teacher_id, teacher_name, status
                 FROM teachers
+                WHERE teacher_id IN ({})
                 ORDER BY display_order, rowid
-                """
+                """.format(",".join("?" for _ in term_teacher_ids)),
+                tuple(sorted(term_teacher_ids)),
             )
         ]
         periods = [
@@ -337,6 +349,33 @@ class StateStore:
             "seedVersion": self._app_meta(connection, "seed_version", "1"),
         }
 
+    def _empty_model_data(self, connection) -> dict[str, Any]:
+        weekdays_row = connection.execute(
+            "SELECT value FROM app_meta WHERE key='weekdays_json'"
+        ).fetchone()
+        return {
+            "term": {
+                "id": "",
+                "name": "暂无活动学期",
+                "status": "uninitialized",
+                "startDate": "",
+                "endDate": "",
+                "isTechnicalDefault": False,
+            },
+            "weekdays": _json_load(weekdays_row[0] if weekdays_row else None, []),
+            "periods": [],
+            "termTeacherIds": [],
+            "subjects": [],
+            "subjectNames": {},
+            "grades": [],
+            "gradeNames": {},
+            "teachers": [],
+            "courses": [],
+            "unavailableSlots": [],
+            "calendarExceptions": [],
+            "seedVersion": self._app_meta(connection, "seed_version", "1"),
+        }
+
     def _app_meta(self, connection, key: str, default: str = "") -> str:
         row = connection.execute(
             "SELECT value FROM app_meta WHERE key=?", (key,)
@@ -393,6 +432,8 @@ class StateStore:
                 "endDate": row["end_date"],
                 "endPeriod": row["end_period"],
                 "reason": row["reason"],
+                "leaveType": row["leave_type"] if "leave_type" in row.keys() else "unclassified",
+                "reasonCode": row["reason_code"] if "reason_code" in row.keys() else "",
                 "notes": row["notes"],
                 "affectedOccurrenceIds": _json_load(
                     row["affected_occurrence_ids_json"], []
@@ -522,12 +563,35 @@ class StateStore:
 
     def _snapshot(self, connection) -> dict[str, Any]:
         model_data = self._model_data(connection)
-        context = self._state_context(connection, model_data)
+        has_active_semester = bool(model_data["term"]["id"])
+        context = self._state_context(connection, model_data) if has_active_semester else self._empty_state_context(connection)
         return {
             "ok": True,
             "data_revision": self._revision(connection),
             "model_data": model_data,
+            "has_active_semester": has_active_semester,
             **context,
+        }
+
+    def _empty_state_context(self, connection) -> dict[str, Any]:
+        business_row = connection.execute(
+            "SELECT value_json FROM settings WHERE setting_key='businessTime'"
+        ).fetchone()
+        return {
+            "state": {
+                "schemaVersion": 1,
+                "leaveRequests": [],
+                "drafts": [],
+                "confirmedPlans": [],
+                "versions": [],
+                "teachers": [],
+                "businessTime": _json_load(
+                    business_row[0] if business_row else None,
+                    {"mode": "system", "manualDate": "", "manualTime": ""},
+                ),
+            },
+            "active_leave_batch": [],
+            "generated_plans": [],
         }
 
     def _validate_state(
@@ -535,6 +599,8 @@ class StateStore:
         state: Any,
         active_leave_batch: Any,
         generated_plans: Any,
+        *,
+        allow_unclassified_new: bool = False,
     ) -> None:
         if not isinstance(state, dict) or state.get("schemaVersion") != 1:
             raise StateValidationError("state.schemaVersion 无效。")
@@ -573,6 +639,9 @@ class StateStore:
                     "SELECT DISTINCT teacher_id FROM weekly_courses WHERE semester_id=?",
                     (semester_id,),
                 )
+            }
+            existing_leave_ids = {
+                row[0] for row in connection.execute("SELECT leave_item_id FROM leave_items")
             }
 
         teacher_ids: set[str] = set()
@@ -626,6 +695,20 @@ class StateStore:
                 leave.get("affectedOccurrenceIds", []),
                 "leave.affectedOccurrenceIds",
             )
+            leave_type = leave.get("leaveType", "unclassified")
+            reason_code = leave.get("reasonCode", "")
+            if leave_type not in {"personal", "official", "unclassified"}:
+                raise StateValidationError("请假性质无效。")
+            if not isinstance(reason_code, str):
+                raise StateValidationError("请假原因代码无效。")
+            if leave_type == "personal" and reason_code not in {"sick", "personal", "other"}:
+                raise StateValidationError("因私请假原因无效。")
+            if leave_type == "official" and reason_code not in {"business_trip", "training", "team_competition", "teaching_research", "other"}:
+                raise StateValidationError("因公请假原因无效。")
+            if leave_type == "unclassified" and reason_code:
+                raise StateValidationError("未分类历史请假不能附带新原因代码。")
+            if leave_type == "unclassified" and leave_id not in existing_leave_ids and not allow_unclassified_new:
+                raise StateValidationError("新建请假必须选择因私或因公性质及对应原因。")
 
         active_leave_ids: set[str] = set()
         for entry in active_leave_batch:
@@ -679,7 +762,7 @@ class StateStore:
                 raise StateValidationError("版本号重复。")
             version_numbers.add(number)
             versions_by_number[number] = version
-            if version.get("actionType") not in {"confirm", "revert"}:
+            if version.get("actionType") not in {"initial", "confirm", "revert"}:
                 raise StateValidationError("版本 actionType 无效。")
             version_moves = _require_list(version.get("moves"), "version.moves")
             self._validate_moves(
@@ -694,7 +777,7 @@ class StateStore:
             _require_dict(snapshot, "version.stateSnapshot")
             if version["actionType"] == "confirm":
                 confirmed_numbers.add(number)
-            else:
+            elif version["actionType"] == "revert":
                 reverted_number = _require_text(
                     version.get("revertedVersion"), "version.revertedVersion"
                 )
@@ -811,13 +894,41 @@ class StateStore:
         audit_log: AuditLog | None = None,
         audit_context: AuditContext | None = None,
         audit_event: dict[str, Any] | None = None,
+        allow_unclassified_new: bool = False,
         _simulate_failure: bool = False,
     ) -> dict[str, Any]:
-        self._validate_state(state, active_leave_batch, generated_plans)
+        self._validate_state(
+            state, active_leave_batch, generated_plans,
+            allow_unclassified_new=allow_unclassified_new,
+        )
         with self.database.transaction() as connection:
             current_revision = self._revision(connection)
             if current_revision != expected_revision:
                 raise RevisionConflictError(current_revision)
+            existing_classifications = {
+                row["leave_item_id"]: {
+                    "leave_type": row["leave_type"],
+                    "reason_code": row["reason_code"],
+                    "reason": row["reason"],
+                    "notes": row["notes"],
+                }
+                for row in connection.execute(
+                    "SELECT leave_item_id, leave_type, reason_code, reason, notes FROM leave_items"
+                )
+            }
+            classification_changes = []
+            for leave in state.get("leaveRequests", []):
+                previous = existing_classifications.get(leave.get("id"))
+                if previous is None:
+                    continue
+                current = {
+                    "leave_type": leave.get("leaveType", "unclassified"),
+                    "reason_code": leave.get("reasonCode", ""),
+                    "reason": leave.get("reason", ""),
+                    "notes": leave.get("notes", ""),
+                }
+                if previous != current:
+                    classification_changes.append({"leave_id": leave["id"], "old": previous, "new": current})
             if not allow_history_rewrite:
                 self._assert_history_append_only(connection, state)
             self._replace_mutable(
@@ -869,6 +980,11 @@ class StateStore:
                 )
             if audit_log is not None and audit_context is not None:
                 details = audit_event or {}
+                if classification_changes:
+                    details = dict(details)
+                    metadata = dict(details.get("metadata", {}))
+                    metadata["leave_classification_changes"] = classification_changes
+                    details["metadata"] = metadata
                 audit_log.record(
                     audit_context,
                     action_type=details.get("action_type", "state_updated"),
@@ -937,7 +1053,13 @@ class StateStore:
 
         timestamp = utc_now()
         connection.execute(
-            "UPDATE teachers SET status='inactive', updated_at_utc=?", (timestamp,)
+            """
+            UPDATE teachers SET status='inactive', updated_at_utc=?
+            WHERE teacher_id IN (
+                SELECT DISTINCT teacher_id FROM weekly_courses WHERE semester_id=?
+            )
+            """,
+            (timestamp, semester_id),
         )
         connection.execute(
             "DELETE FROM teacher_subject_overrides WHERE semester_id=?",
@@ -1044,8 +1166,8 @@ class StateStore:
                     start_datetime, end_datetime, status, reason, notes,
                     created_at_utc, start_date, start_period, end_date, end_period,
                     affected_occurrence_ids_json, affected_json, updated_at_utc,
-                    client_order
-                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    client_order, leave_type, reason_code
+                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     leave["id"],
@@ -1065,6 +1187,8 @@ class StateStore:
                     _json_dump(entry.get("affected", []) if entry else []),
                     leave.get("updatedAt") or leave.get("createdAt") or timestamp,
                     leave_order,
+                    leave.get("leaveType", "unclassified"),
+                    leave.get("reasonCode", ""),
                 ),
             )
 
@@ -1309,7 +1433,10 @@ class StateStore:
             state = json.loads(text)
         except json.JSONDecodeError as error:
             raise StateValidationError("导入文件不是有效 JSON。") from error
-        self._validate_state(state, [], [])
+        self._validate_state(
+            _normalize_legacy_leave_classification(state), [], [],
+            allow_unclassified_new=True,
+        )
         with self.database.read() as connection:
             course_count = connection.execute(
                 """
@@ -1372,7 +1499,7 @@ class StateStore:
             raise ExistingDataError(
                 "数据库已有记录；不支持自动合并，请先备份并明确确认覆盖。"
             )
-        state = json.loads(text)
+        state = _normalize_legacy_leave_classification(json.loads(text))
         source_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         with self.database.exclusive():
             backup_dir = self.database.path.parent / "backups"
@@ -1402,4 +1529,5 @@ class StateStore:
                 audit_log=audit_log,
                 audit_context=audit_context,
                 audit_event=audit_event,
+                allow_unclassified_new=True,
             )

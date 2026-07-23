@@ -301,9 +301,35 @@ CREATE UNIQUE INDEX schedule_version_moves_target_slot
 ON schedule_version_moves(version_id, to_date, to_period);
 """
 
+MIGRATION_003 = """
+CREATE TABLE semester_activation_history (
+    activation_id TEXT PRIMARY KEY,
+    target_semester_id TEXT NOT NULL REFERENCES semesters(semester_id) ON DELETE RESTRICT,
+    previous_semester_id TEXT NOT NULL REFERENCES semesters(semester_id) ON DELETE RESTRICT,
+    status TEXT NOT NULL CHECK (status IN ('active', 'reverted')),
+    backup_id TEXT NOT NULL REFERENCES backups(backup_id) ON DELETE RESTRICT,
+    rollback_backup_id TEXT REFERENCES backups(backup_id) ON DELETE RESTRICT,
+    activated_at_utc TEXT NOT NULL,
+    reverted_at_utc TEXT,
+    activated_revision INTEGER NOT NULL,
+    reverted_revision INTEGER
+);
+CREATE INDEX semester_activation_history_active
+ON semester_activation_history(status, activated_at_utc DESC);
+"""
+
+MIGRATION_004 = """
+ALTER TABLE leave_items ADD COLUMN leave_type TEXT NOT NULL DEFAULT 'unclassified'
+    CHECK (leave_type IN ('personal', 'official', 'unclassified'));
+ALTER TABLE leave_items ADD COLUMN reason_code TEXT NOT NULL DEFAULT '';
+CREATE INDEX leave_items_classification ON leave_items(leave_type, reason_code);
+"""
+
 MIGRATIONS: Sequence[tuple[int, str]] = (
     (1, MIGRATION_001),
     (2, MIGRATION_002),
+    (3, MIGRATION_003),
+    (4, MIGRATION_004),
 )
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1][0]
 

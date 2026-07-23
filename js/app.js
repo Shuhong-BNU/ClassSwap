@@ -1,6 +1,28 @@
 (function (app) {
   'use strict';
 
+  function showBootstrapFailure(error) {
+    var message = error && error.message || '页面初始化失败，请刷新页面后重试。';
+    var banner = document.getElementById('runtimeModeBanner');
+    if (banner) {
+      banner.textContent = message;
+      banner.className = 'runtime-banner error';
+      banner.hidden = false;
+    }
+    ['weeklyScheduleResult', 'existingSemestersList'].forEach(function (id) {
+      var container = document.getElementById(id);
+      if (container) { container.textContent = '页面初始化失败，请刷新页面后重试。'; }
+    });
+    var storageMessage = document.getElementById('storageMessage');
+    if (storageMessage) {
+      storageMessage.textContent = message;
+      storageMessage.className = 'status-chip status-error';
+    }
+    Array.from(document.querySelectorAll('button, input, select')).forEach(function (control) {
+      control.disabled = true;
+    });
+  }
+
   async function bootstrap() {
     var ui = app.ui;
     var model = app.model;
@@ -14,6 +36,31 @@
     var semesterImportTarget = null;
     var semesterImportWarningCount = 0;
     var semesterLooseFiles = {};
+    var semesterActivation = null;
+    var semesterCatalog = [];
+    var hasActiveSemester = true;
+    var statisticsData = null;
+    var statisticsSort = { leave: { key: 'affected_periods', direction: -1 }, collaboration: { key: 'adjusted_periods', direction: -1 }, ledger: { key: 'created_at_utc', direction: -1 } };
+    var ledgerBatchFilter = '';
+    var ledgerFocusLeaveIds = [];
+    var ledgerFocusPending = false;
+    var expandedLedgerLeaveIds = {};
+    var statisticsColumns = {
+      ledger: [
+        { key: 'batch_label', label: '批次' }, { key: 'teacher_name', label: '教师' }, { key: 'leave_type_label', label: '请假性质' }, { key: 'reason_label', label: '请假原因' }, { key: 'notes', label: '备注' }, { key: 'start_display', label: '开始时间' }, { key: 'end_display', label: '结束时间' }, { key: 'absence_days', label: '缺席天数' }, { key: 'affected_periods', label: '影响课时' }, { key: 'resolved_periods', label: '已确认解决课时' }, { key: 'unresolved_periods', label: '未确认解决课时' }, { key: 'processing_status_label', label: '当前处理状态' }, { key: 'related_version', label: '关联版本' }, { key: 'created_at_utc', label: '录入时间' }, { key: 'created_by', label: '操作者' }
+      ],
+      leave: [
+        { key: 'teacher_name', label: '教师姓名' }, { key: 'personal_count', label: '因私次数' }, { key: 'official_count', label: '因公次数' }, { key: 'unclassified_count', label: '未分类次数' }, { key: 'absence_days', label: '缺席天数' }, { key: 'affected_periods', label: '影响课时' }, { key: 'resolved_periods', label: '已确认解决课时' }, { key: 'unresolved_periods', label: '未确认解决课时' }
+      ],
+      collaboration: [
+        { key: 'teacher_name', label: '教师姓名' }, { key: 'batch_count', label: '参与调课批次' }, { key: 'adjusted_periods', label: '被调整课时' }, { key: 'same_day', label: '同日调整' }, { key: 'cross_day', label: '跨日调整' }, { key: 'cross_week', label: '跨周调整' }, { key: 'reverted_involvements', label: '撤销涉及次数' }
+      ]
+    };
+    var statisticsCsvColumns = {
+      ledger: [
+        { key: 'batch_label', label: '批次' }, { key: 'teacher_name', label: '教师' }, { key: 'leave_type_label', label: '请假性质' }, { key: 'reason_label', label: '请假原因' }, { key: 'notes', label: '备注' }, { key: 'start_date', label: '开始日期' }, { key: 'start_period', label: '开始节次' }, { key: 'end_date', label: '结束日期' }, { key: 'end_period', label: '结束节次' }, { key: 'absence_days', label: '缺席天数' }, { key: 'affected_periods', label: '影响课时' }, { key: 'resolved_periods', label: '已确认解决课时' }, { key: 'unresolved_periods', label: '未确认解决课时' }, { key: 'processing_status_label', label: '当前处理状态' }, { key: 'created_at_utc', label: '录入时间' }, { key: 'created_by', label: '操作者' }
+      ]
+    };
 
     function byId(id) { return document.getElementById(id); }
     function clone(value) { return JSON.parse(JSON.stringify(value)); }
@@ -47,22 +94,14 @@
     }
 
     function showFatal(error) {
-      var banner = byId('runtimeModeBanner');
-      if (banner) {
-        banner.textContent = error.message || '无法加载共享 SQLite 数据。';
-        banner.className = 'runtime-banner error';
-        banner.hidden = false;
-      }
-      setStorageMessage(error.message || '无法加载共享 SQLite 数据。', false);
-      Array.from(document.querySelectorAll('button, input, select')).forEach(function (control) {
-        control.disabled = true;
-      });
+      showBootstrapFailure(error);
     }
 
     function adopt(snapshot) {
       var selectedId = selectedPlan && selectedPlan.id;
       state = clone(snapshot.state);
       state.businessTime = app.businessTime.normalize(state.businessTime);
+      hasActiveSemester = snapshot.has_active_semester !== false;
       if (!model.hydrate(snapshot.model_data || model.data)) {
         throw new Error('共享服务返回的基础数据结构无效。');
       }
@@ -75,7 +114,7 @@
     try {
       var runtimeMode = app.runtimeReady ? await app.runtimeReady : app.runtimeMode;
       if (adapter.isShared && (!runtimeMode || !runtimeMode.shared)) {
-        throw new Error('无法连接共享 SQLite 服务。');
+        throw new Error((runtimeMode && runtimeMode.error) || '无法连接共享 SQLite 服务。');
       }
       loaded = await adapter.load();
       adopt(loaded);
@@ -156,6 +195,251 @@
     function showPanel(panelId) {
       Array.from(document.querySelectorAll('.panel')).forEach(function (panel) { panel.hidden = panel.id !== panelId; });
       Array.from(document.querySelectorAll('.tab')).forEach(function (tab) { tab.classList.toggle('is-active', tab.getAttribute('data-section') === panelId); });
+      if (panelId === 'statisticsPanel') { refreshStatistics(); }
+    }
+
+    function populateStatisticsFilters() {
+      var semesters = semesterCatalog.length ? semesterCatalog : [{ semester_id: model.data.term.id, semester_name: model.data.term.name, start_date: model.data.term.startDate, end_date: model.data.term.endDate, is_active: true }];
+      replaceOptions('statisticsSemester', semesters.map(function (semester) {
+        return { value: semester.semester_id, text: semester.semester_id + '｜' + semester.semester_name };
+      }));
+      var active = semesters.find(function (semester) { return semester.is_active; }) || semesters[0];
+      if (active && !byId('statisticsSemester').value) { byId('statisticsSemester').value = active.semester_id; }
+      replaceOptions('statisticsTeacher', [{ value: '', text: '全部教师' }].concat(model.data.teachers.map(function (teacher) {
+        return { value: teacher.id, text: teacher.name };
+      })));
+      syncStatisticsDates();
+    }
+
+    function statisticsSemester() {
+      return semesterCatalog.find(function (semester) { return semester.semester_id === byId('statisticsSemester').value; }) || {
+        semester_id: model.data.term.id, start_date: model.data.term.startDate, end_date: model.data.term.endDate
+      };
+    }
+
+    function syncStatisticsDates() {
+      var semester = statisticsSemester();
+      var start = byId('statisticsStartDate');
+      var end = byId('statisticsEndDate');
+      start.min = semester.start_date; start.max = semester.end_date;
+      end.min = semester.start_date; end.max = semester.end_date;
+      if (!start.value || start.value < semester.start_date || start.value > semester.end_date) { start.value = semester.start_date; }
+      if (!end.value || end.value < semester.start_date || end.value > semester.end_date) { end.value = semester.end_date; }
+    }
+
+    function statisticsFilters() {
+      return {
+        semester_id: byId('statisticsSemester').value,
+        start_date: byId('statisticsStartDate').value,
+        end_date: byId('statisticsEndDate').value,
+        leave_type: byId('statisticsLeaveType').value,
+        reason_code: byId('statisticsReason').value,
+        teacher_id: byId('statisticsTeacher').value,
+        processing_status: byId('statisticsProcessingStatus').value,
+        batch_id: ledgerBatchFilter
+      };
+    }
+
+    function sortStatistics(kind, rows) {
+      var sort = statisticsSort[kind];
+      return rows.slice().sort(function (left, right) {
+        var leftValue = left[sort.key];
+        var rightValue = right[sort.key];
+        if (typeof leftValue === 'string' || typeof rightValue === 'string') {
+          var compared = String(leftValue || '').localeCompare(String(rightValue || ''), 'zh-CN');
+          return compared * sort.direction || String(left.teacher_name || '').localeCompare(String(right.teacher_name || ''), 'zh-CN') || String(left.leave_item_id || '').localeCompare(String(right.leave_item_id || ''));
+        }
+        var numeric = (leftValue - rightValue) * sort.direction;
+        return numeric || String(left.teacher_name || '').localeCompare(String(right.teacher_name || ''), 'zh-CN') || String(left.leave_item_id || '').localeCompare(String(right.leave_item_id || ''));
+      });
+    }
+
+    function statisticsRows(kind) {
+      var source = kind === 'ledger' ? statisticsData.leave_details : statisticsData[kind === 'leave' ? 'leave_statistics' : 'collaboration_statistics'];
+      if (kind === 'ledger' && ledgerBatchFilter) {
+        source = source.filter(function (row) { return row.batch_id === ledgerBatchFilter; });
+      }
+      return sortStatistics(kind, source);
+    }
+
+    function formatVersionReference(value) {
+      if (!value) { return ''; }
+      var timestamps = statisticsData && statisticsData.version_timestamps || {};
+      return String(value).replace(/V\d+/g, function (versionNumber) {
+        return app.displayTime.formatVersionLabel(versionNumber, timestamps[versionNumber]);
+      });
+    }
+
+    function formatVersion(version) {
+      return app.displayTime.formatVersionLabel(version.versionNumber, version.timestamp);
+    }
+
+    function versionByNumber(versionNumber) {
+      return state.versions.find(function (item) { return item.versionNumber === versionNumber; });
+    }
+
+    function displayLedgerValue(row, key) {
+      if (key === 'created_at_utc') { return app.displayTime.formatBeijingMinute(row[key]); }
+      if (key === 'related_version') { return formatVersionReference(row[key]); }
+      return row[key];
+    }
+
+    function renderLeaveLedger() {
+      var container = byId('leaveLedgerTable');
+      container.innerHTML = '';
+      var rows = statisticsRows('ledger');
+      var download = byId('downloadLeaveLedgerCsvBtn');
+      download.disabled = !rows.length;
+      download.title = rows.length ? '下载当前筛选范围和排序的 CSV' : '当前筛选范围没有可导出的记录';
+      byId('clearLedgerLinkBtn').hidden = !ledgerBatchFilter;
+      if (!rows.length) { container.innerHTML = '<p class="empty-state">当前筛选范围没有请假明细记录。</p>'; return; }
+      var table = document.createElement('table');
+      table.className = 'statistics-table leave-ledger-table';
+      var head = document.createElement('thead');
+      var header = document.createElement('tr');
+      statisticsColumns.ledger.forEach(function (column) {
+        var cell = document.createElement('th');
+        var button = document.createElement('button');
+        button.type = 'button'; button.className = 'sort-button'; button.dataset.statisticsKind = 'ledger'; button.dataset.statisticsKey = column.key;
+        button.textContent = column.label + (statisticsSort.ledger.key === column.key ? (statisticsSort.ledger.direction === -1 ? ' ↓' : ' ↑') : '');
+        cell.appendChild(button); header.appendChild(cell);
+      });
+      var actionHeader = document.createElement('th'); actionHeader.textContent = '查看课程明细'; header.appendChild(actionHeader);
+      head.appendChild(header); table.appendChild(head);
+      var body = document.createElement('tbody');
+      rows.forEach(function (row) {
+        var line = document.createElement('tr');
+        line.dataset.leaveItemId = row.leave_item_id;
+        if (ledgerFocusPending && ledgerFocusLeaveIds.indexOf(row.leave_item_id) !== -1) { line.className = 'ledger-focus'; }
+        statisticsColumns.ledger.forEach(function (column) {
+          var cell = document.createElement('td');
+          var value = displayLedgerValue(row, column.key);
+          cell.textContent = column.key === 'notes' && !value ? '—' : String(value || '—');
+          if (column.key === 'notes') { cell.className = 'ledger-notes'; }
+          line.appendChild(cell);
+        });
+        var action = document.createElement('td');
+        var toggle = document.createElement('button');
+        toggle.type = 'button'; toggle.className = 'btn btn-small'; toggle.dataset.leaveLedgerDetail = row.leave_item_id;
+        toggle.textContent = expandedLedgerLeaveIds[row.leave_item_id] ? '收起课程明细' : '查看课程明细';
+        action.appendChild(toggle); line.appendChild(action); body.appendChild(line);
+        if (expandedLedgerLeaveIds[row.leave_item_id]) {
+          var detailRow = document.createElement('tr'); detailRow.className = 'ledger-detail-row';
+          var detailCell = document.createElement('td'); detailCell.colSpan = statisticsColumns.ledger.length + 1;
+          var detail = document.createElement('div'); detail.className = 'ledger-detail';
+          var detailTable = document.createElement('table'); detailTable.className = 'ledger-detail-table';
+          var detailHead = document.createElement('thead'); var detailHeader = document.createElement('tr');
+          ['原日期', '原节次', '年级', '学科', '原授课教师', '当前状态', '调整后日期', '调整后节次', '调整后课程', '调整后教师', '关联确认版本'].forEach(function (label) { var cell = document.createElement('th'); cell.textContent = label; detailHeader.appendChild(cell); });
+          detailHead.appendChild(detailHeader); detailTable.appendChild(detailHead);
+          var detailBody = document.createElement('tbody');
+          row.course_details.forEach(function (course) {
+            var detailLine = document.createElement('tr');
+            [course.original_date, course.original_period, course.grade, course.subject, course.teacher, course.status_label, course.adjusted_date, course.adjusted_period, course.adjusted_subject && course.adjusted_grade ? course.adjusted_grade + '｜' + course.adjusted_subject : '', course.adjusted_teacher, formatVersionReference(course.confirmed_version)].forEach(function (value) { var cell = document.createElement('td'); cell.textContent = value || '—'; detailLine.appendChild(cell); });
+            detailBody.appendChild(detailLine);
+          });
+          detailTable.appendChild(detailBody); detail.appendChild(detailTable); detailCell.appendChild(detail); detailRow.appendChild(detailCell); body.appendChild(detailRow);
+        }
+      });
+      table.appendChild(body); container.appendChild(table);
+      if (ledgerFocusPending) {
+        var focus = container.querySelector('.ledger-focus');
+        if (focus && focus.scrollIntoView) { focus.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        ledgerFocusPending = false;
+      }
+    }
+
+    function renderStatisticsTable(containerId, kind, columns, rows) {
+      var container = byId(containerId);
+      container.innerHTML = '';
+      if (!rows.length) { container.innerHTML = '<p class="empty-state">当前筛选范围没有统计记录。</p>'; return; }
+      var table = document.createElement('table');
+      table.className = 'statistics-table';
+      var head = document.createElement('thead');
+      var header = document.createElement('tr');
+      columns.forEach(function (column) {
+        var cell = document.createElement('th');
+        var button = document.createElement('button');
+        button.type = 'button'; button.className = 'sort-button'; button.dataset.statisticsKind = kind; button.dataset.statisticsKey = column.key;
+        button.textContent = column.label + (statisticsSort[kind].key === column.key ? (statisticsSort[kind].direction === -1 ? ' ↓' : ' ↑') : '');
+        cell.appendChild(button); header.appendChild(cell);
+      });
+      head.appendChild(header); table.appendChild(head);
+      var body = document.createElement('tbody');
+      sortStatistics(kind, rows).forEach(function (row) {
+        var line = document.createElement('tr');
+        columns.forEach(function (column) { var cell = document.createElement('td'); cell.textContent = String(row[column.key]); line.appendChild(cell); });
+        body.appendChild(line);
+      });
+      table.appendChild(body); container.appendChild(table);
+    }
+
+    function renderStatistics() {
+      if (!statisticsData) { return; }
+      var overview = statisticsData.overview;
+      byId('statisticsStatus').textContent = statisticsData.semester.semester_name + '｜' + statisticsData.filters.start_date + ' 至 ' + statisticsData.filters.end_date;
+      var cards = [
+        ['缺席记录', overview.leave_records], ['因私', overview.personal_count], ['因公', overview.official_count], ['未分类', overview.unclassified_count],
+        ['涉及教师', overview.teacher_count], ['影响课时', overview.affected_periods], ['已确认解决课时', overview.resolved_periods], ['未确认解决课时', overview.unresolved_periods], ['当前有效协同教师', overview.collaborator_count]
+      ];
+      var holder = byId('statisticsOverview'); holder.innerHTML = '';
+      cards.forEach(function (card) { var item = document.createElement('div'); item.className = 'stat-card'; item.innerHTML = '<span></span><strong></strong>'; item.firstChild.textContent = card[0]; item.lastChild.textContent = String(card[1]); holder.appendChild(item); });
+      if (!ledgerBatchFilter && ledgerFocusLeaveIds.length) {
+        var focused = statisticsData.leave_details.find(function (row) { return ledgerFocusLeaveIds.indexOf(row.leave_item_id) !== -1; });
+        if (focused) { ledgerBatchFilter = focused.batch_id; }
+      }
+      renderLeaveLedger();
+      renderStatisticsTable('leaveStatisticsTable', 'leave', statisticsColumns.leave, statisticsRows('leave'));
+      renderStatisticsTable('collaborationStatisticsTable', 'collaboration', statisticsColumns.collaboration, statisticsRows('collaboration'));
+      [['leave', 'downloadLeaveStatisticsCsvBtn'], ['collaboration', 'downloadCollaborationStatisticsCsvBtn']].forEach(function (entry) {
+        var enabled = statisticsRows(entry[0]).length > 0;
+        var button = byId(entry[1]);
+        button.disabled = !enabled;
+        button.title = enabled ? '下载当前筛选范围和排序的 CSV' : '当前筛选范围没有可导出的记录';
+      });
+    }
+
+    function downloadStatisticsCsv(kind) {
+      if (!statisticsData) { return; }
+      var rows = statisticsRows(kind);
+      if (!rows.length) { return; }
+      var suffix = kind === 'ledger' ? '请假明细记录' : kind === 'leave' ? '请假与缺席统计' : '协同调课统计';
+      var columns = statisticsCsvColumns[kind] || statisticsColumns[kind];
+      var csvRows = kind === 'ledger' ? rows.map(function (row) {
+        return Object.assign({}, row, { created_at_utc: app.displayTime.formatBeijingMinute(row.created_at_utc) });
+      }) : rows;
+      downloadBlob({
+        blob: new Blob([app.statisticsCsv.build(columns, csvRows)], { type: 'text/csv;charset=utf-8' }),
+        filename: app.statisticsCsv.filename(statisticsData.filters, suffix)
+      });
+    }
+
+    async function refreshStatistics() {
+      if (!adapter.isShared || !byId('statisticsSemester').value) { return; }
+      var result = await adapter.getStatistics(statisticsFilters());
+      if (!result.ok) { byId('statisticsStatus').textContent = result.error || '统计读取失败。'; return; }
+      statisticsData = result;
+      renderStatistics();
+    }
+
+    function showRelatedLeaveRecords(leaveIds) {
+      if (!leaveIds.length) { return; }
+      var known = statisticsData && statisticsData.leave_details.find(function (row) { return leaveIds.indexOf(row.leave_item_id) !== -1; });
+      if (known) {
+        ledgerBatchFilter = known.batch_id;
+      } else {
+        var activeIds = leaveBatch.map(function (entry) { return entry.leaveRequest.id; });
+        ledgerBatchFilter = leaveIds.some(function (id) { return activeIds.indexOf(id) !== -1; }) ? 'current-batch:' + model.data.term.id : 'history-batch:' + model.data.term.id;
+      }
+      ledgerFocusLeaveIds = leaveIds.slice();
+      ledgerFocusPending = true;
+      leaveIds.forEach(function (leaveId) { expandedLedgerLeaveIds[leaveId] = true; });
+      byId('statisticsSemester').value = model.data.term.id;
+      syncStatisticsDates();
+      var semester = statisticsSemester();
+      byId('statisticsStartDate').value = semester.start_date;
+      byId('statisticsEndDate').value = semester.end_date;
+      byId('statisticsProcessingStatus').value = '';
+      showPanel('statisticsPanel');
     }
 
     function solverDiagnostic() {
@@ -185,6 +469,42 @@
     if (byId('scheduleTeacherSelect').options.length) { byId('scheduleTeacherSelect').selectedIndex = 0; }
     renderBusinessTime(true);
     window.setInterval(function () { renderBusinessTime(false); }, 30000);
+    byId('statisticsSemester').addEventListener('change', function () { syncStatisticsDates(); refreshStatistics(); });
+    ['statisticsStartDate', 'statisticsEndDate', 'statisticsLeaveType', 'statisticsReason', 'statisticsTeacher', 'statisticsProcessingStatus'].forEach(function (id) {
+      byId(id).addEventListener('change', refreshStatistics);
+    });
+    byId('refreshStatisticsBtn').addEventListener('click', function () { perform(this, '正在刷新...', refreshStatistics); });
+    byId('resetStatisticsFiltersBtn').addEventListener('click', function () {
+      byId('statisticsLeaveType').value = ''; byId('statisticsReason').value = ''; byId('statisticsTeacher').value = ''; byId('statisticsProcessingStatus').value = '';
+      ledgerBatchFilter = ''; ledgerFocusLeaveIds = []; ledgerFocusPending = false; expandedLedgerLeaveIds = {};
+      var active = semesterCatalog.find(function (semester) { return semester.is_active; });
+      if (active) { byId('statisticsSemester').value = active.semester_id; }
+      syncStatisticsDates(); refreshStatistics();
+    });
+    ['leaveLedgerTable', 'leaveStatisticsTable', 'collaborationStatisticsTable'].forEach(function (id) {
+      byId(id).addEventListener('click', function (event) {
+        var detail = event.target.closest('button[data-leave-ledger-detail]');
+        if (detail) {
+          var leaveId = detail.dataset.leaveLedgerDetail;
+          expandedLedgerLeaveIds[leaveId] = !expandedLedgerLeaveIds[leaveId];
+          renderStatistics();
+          return;
+        }
+        var button = event.target.closest('button[data-statistics-kind]');
+        if (!button || !statisticsData) { return; }
+        var sort = statisticsSort[button.dataset.statisticsKind];
+        sort.direction = sort.key === button.dataset.statisticsKey ? sort.direction * -1 : (button.dataset.statisticsKey === 'teacher_name' ? 1 : -1);
+        sort.key = button.dataset.statisticsKey;
+        renderStatistics();
+      });
+    });
+    byId('clearLedgerLinkBtn').addEventListener('click', function () {
+      ledgerBatchFilter = ''; ledgerFocusLeaveIds = []; ledgerFocusPending = false; expandedLedgerLeaveIds = {};
+      renderStatistics();
+    });
+    byId('downloadLeaveLedgerCsvBtn').addEventListener('click', function () { downloadStatisticsCsv('ledger'); });
+    byId('downloadLeaveStatisticsCsvBtn').addEventListener('click', function () { downloadStatisticsCsv('leave'); });
+    byId('downloadCollaborationStatisticsCsvBtn').addEventListener('click', function () { downloadStatisticsCsv('collaboration'); });
 
     function syncBusinessTimeFields() {
       byId('manualBusinessTimeFields').hidden = !byId('businessTimeManual').checked;
@@ -285,7 +605,7 @@
       }
       auditOffset += result.events.length;
       byId('loadMoreAuditBtn').hidden = result.events.length < 50;
-      byId('recentAuditSummary').textContent = result.events.length ? '最近记录：' + app.displayTime.formatBeijingDateTime(result.events[0].server_time_utc) + ' · ' + result.events[0].action_type + '。完整记录请在“操作日志”页面查看。' : '暂无操作日志。';
+      byId('recentAuditSummary').textContent = result.events.length ? '最近记录：' + app.displayTime.formatBeijingAuditTime(result.events[0].server_time_utc) + ' · ' + result.events[0].action_type + '。完整记录请在“操作日志”页面查看。' : '暂无操作日志。';
       if (!result.events.length) {
         var empty = document.createElement('p');
         empty.className = 'empty-state';
@@ -311,7 +631,7 @@
         row.className = 'audit-row';
         var time = document.createElement('div');
         time.className = 'audit-time';
-        time.textContent = app.displayTime.formatBeijingDateTime(event.server_time_utc || event.display_time) + '（北京时间）';
+        time.textContent = app.displayTime.formatBeijingAuditTime(event.server_time_utc || event.display_time);
         var action = document.createElement('div');
         action.className = 'audit-action ' + (event.success ? 'audit-success' : 'audit-failure');
         action.textContent = (event.success ? '成功 · ' : '失败 · ') + event.action_type;
@@ -428,12 +748,205 @@
       byId('activateSemesterBtn').disabled = true;
     }
 
+    function setSemesterActivation(activation) {
+      semesterActivation = activation && activation.status === 'active' ? activation : null;
+      var rollback = byId('rollbackSemesterActivationBtn');
+      var notice = byId('semesterActivationNotice');
+      rollback.disabled = !semesterActivation;
+      if (!semesterActivation) {
+        notice.textContent = '';
+        return;
+      }
+      var target = semesterActivation.target_semester || {};
+      var previous = semesterActivation.previous_semester || {};
+      semesterImportTarget = target.semester_id || semesterImportTarget;
+      notice.textContent = '已于 ' + app.displayTime.formatBeijingMinute(semesterActivation.activated_at_utc) + ' 激活“' + (target.semester_name || target.semester_id) + '”；可撤回本次激活并恢复“' + (previous.semester_name || previous.semester_id) + '”。撤回不会删除新学期数据。';
+    }
+
+    function renderExistingSemesters(semesters) {
+      var container = byId('existingSemestersList');
+      container.innerHTML = '';
+      semesterCatalog = Array.isArray(semesters) ? semesters.slice() : [];
+      if (!Array.isArray(semesters) || !semesters.length) {
+        var empty = document.createElement('p');
+        empty.className = 'empty-state';
+        empty.textContent = '当前没有已导入学期，请上传标准学期 ZIP。';
+        container.appendChild(empty);
+        return;
+      }
+      semesters.forEach(function (semester) {
+        var row = document.createElement('div');
+        row.className = 'existing-semester-row';
+        var identity = document.createElement('div');
+        identity.className = 'existing-semester-name';
+        var id = document.createElement('strong');
+        id.textContent = semester.semester_id + '｜' + semester.semester_name;
+        var dates = document.createElement('span');
+        dates.className = 'existing-semester-meta';
+        dates.textContent = semester.start_date + ' 至 ' + semester.end_date;
+        var imported = document.createElement('span');
+        imported.className = 'existing-semester-meta';
+        imported.textContent = semester.imported_at_utc ? '导入时间：' + app.displayTime.formatBeijingMinute(semester.imported_at_utc) : '导入时间：系统初始数据';
+        identity.append(id, dates, imported);
+
+        var statistics = document.createElement('div');
+        statistics.className = 'semester-stats';
+        statistics.textContent = '基础课 ' + semester.base_course_count + '｜请假 ' + semester.leave_count + '｜草稿/方案 ' + semester.draft_count + '/' + semester.plan_count + '｜已确认 ' + semester.confirmed_plan_count + '｜版本 ' + semester.version_count + '｜审计关联 ' + semester.audit_count;
+
+        var actions = document.createElement('div');
+        actions.className = 'semester-actions';
+        var state = document.createElement('span');
+        state.className = 'semester-state ' + (semester.is_active ? 'active' : 'inactive');
+        state.textContent = semester.is_active ? '当前活动，不能单独删除' : '未激活';
+        actions.appendChild(state);
+        if (!semester.is_active) {
+          var activate = document.createElement('button');
+          activate.className = 'btn';
+          activate.type = 'button';
+          activate.dataset.semesterAction = 'activate';
+          activate.dataset.semesterId = semester.semester_id;
+          activate.textContent = '激活';
+          actions.appendChild(activate);
+          if (semester.can_delete) {
+            var remove = document.createElement('button');
+            remove.className = 'btn btn-quiet';
+            remove.type = 'button';
+            remove.dataset.semesterAction = 'delete';
+            remove.dataset.semesterId = semester.semester_id;
+            remove.textContent = '删除';
+            actions.appendChild(remove);
+          } else if (semester.has_business_history) {
+            var retained = document.createElement('span');
+            retained.className = 'existing-semester-meta';
+            retained.textContent = '含业务历史，禁止直接删除';
+            actions.appendChild(retained);
+          }
+        }
+        row.append(identity, statistics, actions);
+        container.appendChild(row);
+      });
+    }
+
+    async function refreshSemesterActivationStatus() {
+      var result = await adapter.semesterActivationStatus();
+      if (result && result.ok) {
+        setSemesterActivation(result.activation);
+        renderExistingSemesters(result.semesters);
+        populateStatisticsFilters();
+      }
+    }
+
+    async function activateImportedSemester(semesterId) {
+      var target = semesterCatalog.find(function (semester) { return semester.semester_id === semesterId; });
+      var current = semesterCatalog.find(function (semester) { return semester.is_active; });
+      if (!target || target.is_active) { return; }
+      var currentName = current ? current.semester_name + '（' + current.semester_id + '）' : '无';
+      if (!window.confirm('当前活动学期：“' + currentName + '”。\n即将激活：“' + target.semester_name + '（' + target.semester_id + '）”。\n切换后页面、请假和调课将基于目标学期；系统会先自动备份，之后可撤回本次激活。是否继续？')) { return; }
+      var result = await adapter.activateSemester(semesterId);
+      if (!result.ok) { setImportMessage(resultError(result)); return; }
+      adopt(result);
+      committedSnapshot = clone(result);
+      renderAll();
+      setSemesterActivation(result.activation);
+      byId('semesterImportStatus').textContent = '学期已激活';
+      setImportMessage('已激活“' + target.semester_name + '”，正式数据已重新加载。', true);
+      await refreshSemesterActivationStatus();
+      await refreshAudit();
+    }
+
+    function configurePublicDemoTools() {
+      var holder = byId('publicDemoEnvironmentTools');
+      var identity = app.runtimeIdentity || {};
+      if (!holder || identity.environment !== 'public-demo') { return; }
+      holder.innerHTML = '';
+      var section = document.createElement('section');
+      section.className = 'public-demo-panel';
+      var heading = document.createElement('h4');
+      heading.textContent = '公开合成演示数据';
+      var note = document.createElement('p');
+      note.className = 'technical-note';
+      note.textContent = '仅影响本地 public-demo SQLite；恢复前会创建演示迁移包，不访问任何外部系统。';
+      var reset = document.createElement('button');
+      reset.id = 'resetPublicDemoEnvironmentBtn';
+      reset.className = 'btn btn-quiet';
+      reset.type = 'button';
+      reset.textContent = '恢复空白验收基线';
+      reset.addEventListener('click', function () {
+        if (!window.confirm('将恢复合成空白基线：唯一活动的 H1、17 名合成教师和 168 条基础课程。现有本地演示数据会先备份。确认恢复？')) { return; }
+        perform(reset, '正在重置...', async function () {
+          var result = await adapter.resetPublicDemoBaseline();
+          if (!result.ok) { setImportMessage(resultError(result)); return; }
+          app.sessionContext.clear();
+          clearOnboardingConfirmation();
+          var refreshed = await adapter.reload();
+          adopt(refreshed);
+          committedSnapshot = clone(refreshed);
+          resetSemesterImportSelection();
+          setSemesterActivation(null);
+          renderAll();
+          setImportProgress(0, 1);
+          setImportMessage('已恢复合成空白基线。旧演示会话已清除，请重新确认设备和操作者后继续操作。', true);
+          await refreshSemesterActivationStatus();
+          await refreshAudit();
+          renderOnboarding();
+        });
+      });
+      var demo = document.createElement('button');
+      demo.id = 'resetPublicDemoSceneBtn';
+      demo.className = 'btn btn-primary';
+      demo.type = 'button';
+      demo.textContent = '恢复合成演示数据';
+      demo.addEventListener('click', function () {
+        if (!window.confirm('将恢复完全合成的 H2 演示现场，包括请假、草稿、确认版本、撤销历史和校历。现有本地演示数据会先备份。确认恢复？')) { return; }
+        perform(demo, '正在恢复...', async function () {
+          var result = await adapter.resetPublicDemoScene();
+          if (!result.ok) { setImportMessage(resultError(result)); return; }
+          app.sessionContext.clear();
+          clearOnboardingConfirmation();
+          var refreshed = await adapter.reload();
+          adopt(refreshed);
+          committedSnapshot = clone(refreshed);
+          resetSemesterImportSelection();
+          setSemesterActivation(null);
+          renderAll();
+          setImportProgress(0, 1);
+          setImportMessage('已恢复完整合成演示现场。旧演示会话已清除，请重新确认设备和操作者。', true);
+          await refreshSemesterActivationStatus();
+          await refreshAudit();
+          renderOnboarding();
+        });
+      });
+      section.append(heading, note, demo, reset);
+      holder.appendChild(section);
+    }
+
+    async function deleteImportedSemester(semesterId) {
+      var semester = semesterCatalog.find(function (item) { return item.semester_id === semesterId; });
+      if (!semester || semester.is_active || !semester.can_delete) { return; }
+      var detail = '基础课 ' + semester.base_course_count + '；请假 ' + semester.leave_count + '；草稿/方案 ' + semester.draft_count + '/' + semester.plan_count + '；已确认 ' + semester.confirmed_plan_count + '；版本 ' + semester.version_count + '；审计关联 ' + semester.audit_count + '。';
+      if (!window.confirm('将删除未激活学期“' + semester.semester_name + '（' + semester.semester_id + '）”。\n' + detail + '\n系统会先自动备份，且不删除审计记录。是否继续？')) { return; }
+      var confirmation = window.prompt('请输入完整学期 ID “' + semester.semester_id + '”以确认删除：', '');
+      if (confirmation !== semester.semester_id) {
+        setImportMessage('学期 ID 未完整匹配，未删除任何数据。');
+        return;
+      }
+      var result = await adapter.deleteSemester(semester.semester_id, confirmation);
+      if (!result.ok) { setImportMessage(resultError(result)); return; }
+      setImportMessage('已删除未激活学期“' + semester.semester_name + '”；自动备份 ' + result.backup_id + ' 已完成。', true);
+      await refreshSemesterActivationStatus();
+      await refreshAudit();
+    }
+
     function acceptSemesterValidation(result) {
       renderImportResult(result, result.valid ? '模板校验通过' : '模板校验未通过');
       if (!result.valid || !result.import_job_id) {
         resetSemesterImportSelection();
         setImportProgress(3, 4);
-        setImportMessage(result.error || '请修正模板中的错误后重新上传。');
+        if (result.errorCode === 'invalid_audit_context') {
+          setImportMessage('审计身份已失效。请重新确认设备和操作者后再上传 ZIP。');
+        } else {
+          setImportMessage(result.error || '请修正模板中的错误后重新上传。');
+        }
         return false;
       }
       semesterImportJobId = result.import_job_id;
@@ -447,6 +960,19 @@
       setImportMessage('模板已通过服务端统一校验。', true);
       return true;
     }
+
+    byId('existingSemestersList').addEventListener('click', function (event) {
+      var button = event.target.closest('button[data-semester-action]');
+      if (!button) { return; }
+      var semesterId = button.dataset.semesterId;
+      perform(button, button.dataset.semesterAction === 'delete' ? '正在删除...' : '正在激活...', async function () {
+        if (button.dataset.semesterAction === 'delete') {
+          await deleteImportedSemester(semesterId);
+        } else {
+          await activateImportedSemester(semesterId);
+        }
+      });
+    });
 
     byId('downloadBlankSemesterTemplateBtn').addEventListener('click', function () {
       perform(this, '正在下载...', async function () {
@@ -464,7 +990,7 @@
         if (result.error) { setImportMessage(result.error); return; }
         downloadBlob(result);
         setImportProgress(1, 2);
-        setImportMessage('当前学期数据模板已下载。包含教师、学科、年级、能力、基础周课表、节次、校历和禁用时段。不包含请假、草稿、调课版本和操作日志。创建新学期前请修改学期 ID、日期并重新核对校历。', true);
+        setImportMessage('当前学期参考模板已下载。这是辅助建档方式，不是正式导入验收路径；正式导入请上传事先准备好的标准模板 ZIP。', true);
       });
     });
 
@@ -569,25 +1095,37 @@
         var result = await adapter.commitSemesterImport(semesterImportJobId, true);
         if (!result.ok) { setImportMessage(resultError(result)); return; }
         semesterImportTarget = result.semester_id;
+        setSemesterActivation(null);
         byId('activateSemesterBtn').disabled = false;
         byId('semesterImportStatus').textContent = '已导入，尚未激活';
         setImportProgress(8, 9);
         setImportMessage('自动备份 ' + result.backup_id + ' 已完成；单事务导入及导入后完整性校验通过。新学期保持非活动状态，当前实际课表未切换。', true);
+        await refreshSemesterActivationStatus();
         await refreshAudit();
       });
     });
 
     byId('activateSemesterBtn').addEventListener('click', function () {
-      if (!window.confirm('激活后所有客户端将读取新学期课表、校历、节次和禁用时段。是否继续？')) { return; }
       perform(this, '正在激活...', async function () {
-        var result = await adapter.activateSemester(semesterImportTarget);
+        await activateImportedSemester(semesterImportTarget);
+      });
+    });
+
+    byId('rollbackSemesterActivationBtn').addEventListener('click', function () {
+      if (!semesterActivation) { return; }
+      var target = semesterActivation.target_semester || {};
+      var previous = semesterActivation.previous_semester || {};
+      if (!window.confirm('将从“' + (target.semester_name || target.semester_id) + '”切回“' + (previous.semester_name || previous.semester_id) + '”。系统会先创建自动备份；“' + (target.semester_name || target.semester_id) + '”的数据将保留。确认撤回本次激活？')) { return; }
+      perform(this, '正在恢复...', async function () {
+        var result = await adapter.rollbackSemesterActivation(semesterActivation.activation_id);
         if (!result.ok) { setImportMessage(resultError(result)); return; }
         adopt(result);
         committedSnapshot = clone(result);
         renderAll();
-        byId('semesterImportStatus').textContent = '新学期已激活';
-        setImportProgress(9, 0);
-        setImportMessage('新学期已激活，正式数据已重新加载。', true);
+        setSemesterActivation(null);
+        byId('semesterImportStatus').textContent = '已恢复上一学期';
+        setImportMessage('已于 ' + app.displayTime.formatBeijingMinute(result.activation && result.activation.reverted_at_utc) + ' 撤回本次激活并恢复上一学期；新学期数据仍然保留且保持未激活。', true);
+        await refreshSemesterActivationStatus();
         await refreshAudit();
       });
     });
@@ -646,35 +1184,99 @@
       ['leaveStartPeriod', 'leaveEndPeriod'].forEach(function (id) {
         replaceOptions(id, model.data.periods.map(function (period) { return { value: period.id, text: period.name }; }), '-- 选择节次 --');
       });
-      ['weekInput', 'leaveStartDate', 'leaveEndDate', 'businessTimeDate'].forEach(function (id) {
+      refreshLeaveReasons();
+      ['leaveStartDate', 'leaveEndDate', 'businessTimeDate'].forEach(function (id) {
         var input = byId(id);
         input.min = term.startDate;
         input.max = term.endDate;
         if (input.value && (input.value < term.startDate || input.value > term.endDate)) { input.value = ''; }
       });
-      if (!byId('weekInput').value) {
+      var weekInput = byId('weekInput');
+      weekInput.removeAttribute('min');
+      weekInput.removeAttribute('max');
+      if (weekInput.dataset.termId !== term.id) {
+        weekInput.value = '';
+        weekInput.dataset.termId = term.id;
+      }
+      if (!weekInput.value) {
         var monday = term.startDate;
         while (app.dateUtils.weekdayOf(monday) !== '星期一' && monday < term.endDate) { monday = app.dateUtils.addDays(monday, 1); }
-        byId('weekInput').value = monday;
+        weekInput.value = monday;
+      }
+      var dayInput = byId('dayInput');
+      dayInput.removeAttribute('min');
+      dayInput.removeAttribute('max');
+      if (dayInput.dataset.termId !== term.id) {
+        dayInput.value = term.startDate;
+        dayInput.dataset.termId = term.id;
       }
     }
 
+    function normalizeWeekInput() {
+      var input = byId('weekInput');
+      var monday = app.dateUtils.mondayOf(input.value);
+      if (monday) { input.value = monday; }
+      return monday;
+    }
+
     function renderWeek() {
+      if (byId('queryDay').checked) {
+        renderDay();
+        return;
+      }
       var mode = byId('queryGrade').checked ? 'grade' : 'teacher';
       var target = mode === 'grade' ? byId('scheduleGradeSelect').value : byId('scheduleTeacherSelect').value;
-      ui.renderWeeklySchedule(byId('weekInput').value, mode, target, activeMoves());
+      ui.renderWeeklySchedule(normalizeWeekInput() || byId('weekInput').value, mode, target, activeMoves());
       byId('scheduleStatus').textContent = state.versions.length ? '已应用 ' + activeMoves().length + ' 条移动' : '按基础课表显示';
+    }
+
+    function renderDay() {
+      var input = byId('dayInput');
+      var date = app.dateUtils.parseDate(input.value) ? input.value : model.data.term.startDate;
+      input.value = date;
+      var info = app.effectiveSchedule.dateScheduleInfo(date);
+      byId('dayCalendarStatus').textContent = info.label || (info.isMakeupWorkday ? '调休补课｜按' + info.weekday + '课表' : '正常上课日');
+      ui.renderDailySchedule(date, activeMoves());
+      byId('scheduleStatus').textContent = state.versions.length ? '已应用 ' + activeMoves().length + ' 条移动' : '按基础课表显示';
+    }
+
+    function shiftDay(days) {
+      var input = byId('dayInput');
+      var date = app.dateUtils.parseDate(input.value) ? input.value : model.data.term.startDate;
+      input.value = app.dateUtils.addDays(date, days);
+      renderDay();
+    }
+
+    function shiftWeek(days) {
+      var input = byId('weekInput');
+      var monday = normalizeWeekInput() || app.dateUtils.mondayOf(model.data.term.startDate);
+      input.value = app.dateUtils.addDays(monday, days);
+      renderWeek();
     }
 
     function syncQueryMode() {
       var gradeMode = byId('queryGrade').checked;
-      byId('scheduleTeacherSelect').parentElement.hidden = gradeMode;
-      byId('scheduleGradeField').hidden = !gradeMode;
+      var dayMode = byId('queryDay').checked;
+      byId('scheduleTeacherSelect').parentElement.hidden = gradeMode || dayMode;
+      byId('scheduleGradeField').hidden = !gradeMode || dayMode;
+      byId('weeklyScheduleControls').hidden = dayMode;
+      byId('dailyScheduleControls').hidden = !dayMode;
       renderWeek();
     }
     byId('queryTeacher').addEventListener('change', syncQueryMode);
     byId('queryGrade').addEventListener('change', syncQueryMode);
+    byId('queryDay').addEventListener('change', syncQueryMode);
+    byId('weekInput').addEventListener('change', normalizeWeekInput);
+    byId('previousWeekBtn').addEventListener('click', function () { shiftWeek(-7); });
+    byId('nextWeekBtn').addEventListener('click', function () { shiftWeek(7); });
     byId('refreshWeekBtn').addEventListener('click', function () { perform(this, '正在查询...', renderWeek); });
+    byId('dayInput').addEventListener('change', renderDay);
+    byId('previousDayBtn').addEventListener('click', function () { shiftDay(-1); });
+    byId('nextDayBtn').addEventListener('click', function () { shiftDay(1); });
+    byId('todayBtn').addEventListener('click', function () {
+      byId('dayInput').value = app.businessTime.current(state.businessTime).date;
+      renderDay();
+    });
 
     function readLeave() {
       return app.exchangeSolver.createLeaveRequest({
@@ -683,9 +1285,21 @@
         startPeriod: byId('leaveStartPeriod').value,
         endDate: byId('leaveEndDate').value,
         endPeriod: byId('leaveEndPeriod').value,
-        reason: byId('leaveReason').value.trim(),
+        leaveType: byId('leaveType').value,
+        reasonCode: byId('leaveReason').value,
         notes: byId('leaveNotes').value.trim()
       }, activeMoves());
+    }
+
+    function refreshLeaveReasons() {
+      var type = byId('leaveType').value || 'personal';
+      var choices = type === 'official' ? [
+        { value: 'business_trip', text: '公差' }, { value: 'training', text: '培训' },
+        { value: 'team_competition', text: '比赛带队' }, { value: 'teaching_research', text: '教研活动' }, { value: 'other', text: '其他' }
+      ] : [
+        { value: 'sick', text: '病假' }, { value: 'personal', text: '事假' }, { value: 'other', text: '其他' }
+      ];
+      replaceOptions('leaveReason', choices);
     }
 
     function renderBatch() {
@@ -706,7 +1320,8 @@
         var text = document.createElement('div');
         text.innerHTML = '<strong></strong><span></span>';
         text.firstChild.textContent = entry.leaveRequest.teacher + ' · ' + entry.affected.length + '节受影响';
-        text.lastChild.textContent = entry.leaveRequest.startDate + ' ' + entry.leaveRequest.startPeriod + ' 至 ' + entry.leaveRequest.endDate + ' ' + entry.leaveRequest.endPeriod;
+        var classification = entry.leaveRequest.leaveType === 'personal' ? '因私请假' : entry.leaveRequest.leaveType === 'official' ? '因公请假' : '未分类';
+        text.lastChild.textContent = entry.leaveRequest.startDate + ' ' + entry.leaveRequest.startPeriod + ' 至 ' + entry.leaveRequest.endDate + ' ' + entry.leaveRequest.endPeriod + '｜' + classification + '｜' + (entry.leaveRequest.reason || '未填写原因');
         row.appendChild(text);
         var remove = document.createElement('button');
         remove.type = 'button';
@@ -750,13 +1365,16 @@
         clearPlansData();
         if (!await persist('请假已加入共享批次。', {
           action_type: 'leave_added', object_type: 'leave', object_id: result.leaveRequest.id,
-          change_summary: '将请假加入当前批次'
+          change_summary: '将' + result.leaveRequest.leaveType + '/' + result.leaveRequest.reasonCode + '请假加入当前批次',
+          metadata: { leave_type: result.leaveRequest.leaveType, reason_code: result.leaveRequest.reasonCode, reason: result.leaveRequest.reason }
         })) { return; }
         renderBatch();
         renderPlans();
         setMessage('已加入 ' + result.leaveRequest.teacher + '，可继续加入或生成整体方案。', true);
       });
     });
+
+    byId('leaveType').addEventListener('change', refreshLeaveReasons);
 
     byId('leaveBatchList').addEventListener('click', function (event) {
       var button = event.target.closest('[data-remove-leave]');
@@ -879,6 +1497,30 @@
       return list;
     }
 
+    function relatedLeaveIdsForVersion(version) {
+      var ids = (version.leaveRequests || []).filter(function (id) { return typeof id === 'string' && id; });
+      if (!ids.length && version.actionType === 'revert' && version.revertedVersion) {
+        var reverted = state.versions.find(function (item) { return item.versionNumber === version.revertedVersion; });
+        ids = reverted && (reverted.leaveRequests || []).filter(function (id) { return typeof id === 'string' && id; }) || [];
+      }
+      return ids;
+    }
+
+    function appendRelatedLeaveAction(container, leaveIds) {
+      if (!leaveIds.length) {
+        var unavailable = document.createElement('span');
+        unavailable.className = 'technical-note';
+        unavailable.textContent = '关联请假信息不可用';
+        container.appendChild(unavailable);
+        return;
+      }
+      var related = document.createElement('button');
+      related.type = 'button'; related.className = 'btn btn-small';
+      related.dataset.showRelatedLeaves = leaveIds.join('|');
+      related.textContent = '查看关联请假';
+      container.appendChild(related);
+    }
+
     function renderVersions() {
       var draftList = byId('draftList');
       draftList.innerHTML = '';
@@ -905,6 +1547,7 @@
         confirm.setAttribute('data-confirm-draft', draft.id);
         confirm.textContent = '确定草稿';
         actions.appendChild(confirm);
+        appendRelatedLeaveAction(actions, (draft.leaveRequestIds || []).filter(function (id) { return typeof id === 'string' && id; }));
         var remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'btn btn-quiet btn-small';
@@ -929,14 +1572,18 @@
         card.className = 'history-card';
         var title = document.createElement('div');
         title.className = 'history-heading';
-        title.textContent = version.versionNumber + ' · ' + (version.actionType === 'revert' ? '撤销恢复' : '已确定') + ' · ' + app.displayTime.formatBeijingDateTime(version.timestamp) + '（北京时间）';
+        title.textContent = formatVersion(version) + ' · ' + (version.actionType === 'revert' ? '撤销恢复' : '已确定');
         card.appendChild(title);
         if (version.actionType === 'revert') {
           var note = document.createElement('p');
-          note.textContent = '撤销版本：' + version.revertedVersion + '；原因：' + (version.reason || '未填写');
+          var reverted = versionByNumber(version.revertedVersion);
+          note.textContent = '撤销版本：' + (reverted ? formatVersion(reverted) : version.revertedVersion) + '；原因：' + (version.reason || '未填写');
           card.appendChild(note);
         }
         if (version.moves.length) { card.appendChild(moveList(version.moves)); }
+        var actions = document.createElement('div');
+        actions.className = 'action-row compact';
+        appendRelatedLeaveAction(actions, relatedLeaveIdsForVersion(version));
         var plan = state.confirmedPlans.find(function (item) { return item.versionNumber === version.versionNumber; });
         if (version.actionType === 'confirm' && plan && !plan.reverted) {
           var revert = document.createElement('button');
@@ -944,19 +1591,22 @@
           revert.className = 'btn btn-quiet btn-small';
           revert.setAttribute('data-revert-version', version.versionNumber);
           revert.textContent = '撤销此版本';
-          card.appendChild(revert);
+          actions.appendChild(revert);
         }
+        card.appendChild(actions);
         versionList.appendChild(card);
       });
     }
 
     byId('draftList').addEventListener('click', function (event) {
+      var related = event.target.closest('[data-show-related-leaves]');
+      if (related) { showRelatedLeaveRecords(related.dataset.showRelatedLeaves.split('|').filter(Boolean)); return; }
       var confirm = event.target.closest('[data-confirm-draft]');
       if (confirm) {
         perform(confirm, '正在确定...', async function () {
           var result = app.versioning.confirmDraft(state, confirm.getAttribute('data-confirm-draft'));
           if (!result.ok) { setStorageMessage(result.error, false); return; }
-          if (!await persist('已确定为 ' + result.version.versionNumber + '。', {
+          if (!await persist('已确定为 ' + formatVersion(result.version) + '。', {
             action_type: 'plan_confirmed', object_type: 'schedule_version', object_id: result.version.versionNumber,
             change_summary: '确定调课草稿', metadata: { move_count: result.version.moves.length }
           })) { return; }
@@ -980,12 +1630,15 @@
     });
 
     byId('versionList').addEventListener('click', function (event) {
+      var related = event.target.closest('[data-show-related-leaves]');
+      if (related) { showRelatedLeaveRecords(related.dataset.showRelatedLeaves.split('|').filter(Boolean)); return; }
       var button = event.target.closest('[data-revert-version]');
-      if (!button || !window.confirm('撤销 ' + button.getAttribute('data-revert-version') + ' 并创建新的恢复版本吗？')) { return; }
+      var targetVersion = button && versionByNumber(button.getAttribute('data-revert-version'));
+      if (!button || !window.confirm('撤销 ' + (targetVersion ? formatVersion(targetVersion) : button.getAttribute('data-revert-version')) + ' 并创建新的恢复版本吗？')) { return; }
       perform(button, '正在撤销...', async function () {
         var result = app.versioning.revertVersion(state, button.getAttribute('data-revert-version'), '页面人工撤销');
         if (!result.ok) { setStorageMessage(result.error, false); return; }
-        if (!await persist('已生成 ' + result.version.versionNumber + ' 撤销恢复版本。', {
+        if (!await persist('已生成 ' + formatVersion(result.version) + ' 撤销恢复版本。', {
           action_type: 'version_reverted', object_type: 'schedule_version', object_id: result.version.versionNumber,
           change_summary: '撤销已确定版本', metadata: { reverted_version: button.getAttribute('data-revert-version') }
         })) { return; }
@@ -1000,7 +1653,7 @@
         var blob = new Blob([text], { type: 'application/json' });
         var link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = 'classswap-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.json';
+        link.download = 'classswap-public-demo-' + app.displayTime.formatBeijingMinute(new Date()).replace(/[ :]/g, '-') + '.json';
         link.click();
         URL.revokeObjectURL(link.href);
         setStorageMessage('业务 JSON 已从正式数据源导出。');
@@ -1143,9 +1796,43 @@
       });
     });
 
+    function setTermDependentControlsDisabled(disabled) {
+      Array.from(document.querySelectorAll('#schedulePanel button, #schedulePanel input, #schedulePanel select, #leavePanel button, #leavePanel input, #leavePanel select, #versionPanel button, #teacherPanel button, #teacherPanel input, #teacherPanel select, #downloadCurrentSemesterTemplateBtn, #copyCurrentSemesterBtn')).forEach(function (control) {
+        if (disabled && !control.disabled) {
+          control.disabled = true;
+          control.dataset.noActiveSemesterDisabled = 'true';
+        } else if (!disabled && control.dataset.noActiveSemesterDisabled === 'true') {
+          control.disabled = false;
+          delete control.dataset.noActiveSemesterDisabled;
+        }
+      });
+    }
+
+    function renderNoActiveSemester() {
+      setTermDependentControlsDisabled(true);
+      byId('termNotice').textContent = '请先导入并激活一个学期。';
+      byId('baseCourseStatus').textContent = '当前没有已导入学期，请上传标准学期 ZIP。';
+      byId('scheduleStatus').textContent = '请先导入并激活一个学期';
+      byId('weeklyScheduleResult').innerHTML = '<p class="empty-state">请先导入并激活一个学期。</p>';
+      byId('leaveStatus').textContent = '请先导入并激活一个学期';
+      byId('leaveBatchList').innerHTML = '<p class="empty-state">请先导入并激活一个学期。</p>';
+      byId('datedLeaveResult').innerHTML = '<p class="empty-state">请先导入并激活一个学期。</p>';
+      byId('draftList').innerHTML = '<p class="empty-state">请先导入并激活一个学期。</p>';
+      byId('versionList').innerHTML = '<p class="empty-state">请先导入并激活一个学期。</p>';
+      byId('solverConstraintSummary').textContent = '请先导入并激活一个学期。';
+    }
+
     function renderAll() {
+      if (!hasActiveSemester) {
+        renderBusinessTime(true);
+        renderSessionIdentity();
+        renderNoActiveSemester();
+        return;
+      }
+      setTermDependentControlsDisabled(false);
       refreshTeacherSelects();
       refreshSemesterControls();
+      populateStatisticsFilters();
       renderBatch();
       renderPlans();
       renderVersions();
@@ -1155,12 +1842,18 @@
       renderSolverConstraints();
     }
 
-    function onboardingStorageKey() { return 'classswap-session-confirmed-v1'; }
+    function onboardingStorageKey() {
+      var identity = app.runtimeIdentity || {};
+      return (identity.storagePrefix || 'classswap_public_demo_v1') + ':session_confirmed';
+    }
     function onboardingConfirmed() {
       try { return window.sessionStorage.getItem(onboardingStorageKey()) === '1'; } catch (_error) { return false; }
     }
     function markOnboardingConfirmed() {
       try { window.sessionStorage.setItem(onboardingStorageKey(), '1'); } catch (_error) { /* session confirmation is best effort */ }
+    }
+    function clearOnboardingConfirmation() {
+      try { window.sessionStorage.removeItem(onboardingStorageKey()); } catch (_error) { /* session confirmation is best effort */ }
     }
     function renderOnboarding() {
       var dialog = byId('sessionOnboardingDialog');
@@ -1186,16 +1879,30 @@
         var session = app.sessionContext.getSession();
         app.sessionContext.configure({ device_name: deviceName, operator_id: session.operator_id || newOperatorId(), operator_name: operatorName });
         await adapter.registerSession();
-        if (!await persist('已确认本次启动会话。', { action_type: 'settings_updated', object_type: 'settings', object_id: 'session_onboarding', change_summary: '确认启动会话与业务时间' })) { return; }
+        if (!hasActiveSemester) {
+          markOnboardingConfirmed();
+          renderSessionIdentity();
+          byId('sessionOnboardingDialog').hidden = true;
+          byId('sessionOnboardingMessage').textContent = '';
+          setStorageMessage('验收身份已确认；请上传并激活一个学期。', true);
+          return;
+        }
+        if (!await persist('已确认本次启动会话。', { action_type: 'settings_updated', object_type: 'settings', object_id: 'session_onboarding', change_summary: '确认启动会话与业务时间' })) {
+          byId('sessionOnboardingMessage').textContent = '启动确认未保存：' + byId('storageMessage').textContent;
+          return;
+        }
         markOnboardingConfirmed();
         renderSessionIdentity();
         byId('sessionOnboardingDialog').hidden = true;
+        byId('sessionOnboardingMessage').textContent = '';
         await refreshAudit();
       });
     });
 
     renderAll();
     setImportProgress(0, 1);
+    configurePublicDemoTools();
+    refreshSemesterActivationStatus().catch(function () { setSemesterActivation(null); });
     refreshAudit();
     renderOnboarding();
     if (loaded.error) {
@@ -1220,8 +1927,16 @@
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootstrap);
+    document.addEventListener('DOMContentLoaded', function () {
+      bootstrap().catch(function (error) {
+        console.error('课程管理系统初始化失败：', error);
+        showBootstrapFailure(error);
+      });
+    });
   } else {
-    bootstrap();
+    bootstrap().catch(function (error) {
+      console.error('课程管理系统初始化失败：', error);
+      showBootstrapFailure(error);
+    });
   }
 }(window.CourseScheduler));

@@ -43,6 +43,11 @@
     return weekday === '星期六' || weekday === '星期日';
   }
 
+  function mondayOf(dateValue) {
+    var date = parseDate(dateValue);
+    return date ? addDays(dateValue, -((date.getUTCDay() + 6) % 7)) : null;
+  }
+
   function isSameWeek(left, right) {
     var leftDate = parseDate(left);
     var rightDate = parseDate(right);
@@ -54,5 +59,5 @@
     return formatDate(leftDate) === formatDate(rightDate);
   }
 
-  app.dateUtils = { parseDate: parseDate, formatDate: formatDate, weekdayOf: weekdayOf, compareDates: compareDates, addDays: addDays, daysBetween: daysBetween, isWeekend: isWeekend, isSameWeek: isSameWeek };
+  app.dateUtils = { parseDate: parseDate, formatDate: formatDate, weekdayOf: weekdayOf, compareDates: compareDates, addDays: addDays, daysBetween: daysBetween, isWeekend: isWeekend, mondayOf: mondayOf, isSameWeek: isSameWeek };
 }(window.CourseScheduler));
