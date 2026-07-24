@@ -750,6 +750,19 @@ class StateStore:
             self._validate_moves(
                 moves, teacher_ids, subject_ids, grade_ids, period_ids
             )
+            if plan in state["confirmedPlans"]:
+                if plan.get("unresolvedOccurrenceIds", []):
+                    raise StateValidationError("未覆盖全部请假课程的方案不能确认。")
+                required_occurrences = {
+                    occurrence_id
+                    for leave_id in leave_request_ids
+                    for occurrence_id in leaves_by_id[leave_id].get(
+                        "affectedOccurrenceIds", []
+                    )
+                }
+                moved_occurrences = {move.get("occurrenceId") for move in moves}
+                if not required_occurrences.issubset(moved_occurrences):
+                    raise StateValidationError("确认方案未覆盖全部请假课程。")
 
         version_numbers: set[str] = set()
         versions_by_number: dict[str, dict[str, Any]] = {}
@@ -776,6 +789,18 @@ class StateStore:
             snapshot = version.get("stateSnapshot", {})
             _require_dict(snapshot, "version.stateSnapshot")
             if version["actionType"] == "confirm":
+                required_occurrences = {
+                    occurrence_id
+                    for leave_id in version_leave_ids
+                    for occurrence_id in leaves_by_id[leave_id].get(
+                        "affectedOccurrenceIds", []
+                    )
+                }
+                moved_occurrences = {
+                    move.get("occurrenceId") for move in version_moves
+                }
+                if not required_occurrences.issubset(moved_occurrences):
+                    raise StateValidationError("确认版本未覆盖全部请假课程。")
                 confirmed_numbers.add(number)
             elif version["actionType"] == "revert":
                 reverted_number = _require_text(

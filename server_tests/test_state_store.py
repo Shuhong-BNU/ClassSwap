@@ -166,6 +166,20 @@ class StateStoreTests(unittest.TestCase):
                 168,
             )
 
+    def test_incomplete_plan_cannot_be_confirmed_or_persisted(self) -> None:
+        state, active_batch, generated = self.maximal_payload()
+        state["confirmedPlans"][0]["unresolvedOccurrenceIds"] = [
+            "base-001@2026-01-05"
+        ]
+        with self.assertRaisesRegex(StateValidationError, "不能确认"):
+            self.store.write_state(1, state, active_batch, generated)
+
+        state, active_batch, generated = self.maximal_payload()
+        state["confirmedPlans"][0]["moves"] = []
+        state["versions"][0]["moves"] = []
+        with self.assertRaisesRegex(StateValidationError, "未覆盖"):
+            self.store.write_state(1, state, active_batch, generated)
+
     def test_revision_conflict_and_transaction_failure_change_nothing(self) -> None:
         state, active_batch, generated = self.maximal_payload()
         self.store.write_state(1, state, active_batch, generated)

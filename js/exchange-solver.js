@@ -23,7 +23,7 @@
   }
 
   function isWithinLeave(leave, date, period) {
-    if (leave.teacher !== leave.teacher || !leave.startDate) { return false; }
+    if (!leave || !leave.teacher || !leave.startDate) { return false; }
     var start = { date: leave.startDate, period: leave.startPeriod };
     var end = { date: leave.endDate, period: leave.endPeriod };
     return effective.validateDatedRange(start, end).valid && (dates.compareDates(date, start.date) > 0 || (date === start.date && effective.periodIndex(period) >= effective.periodIndex(start.period))) && (dates.compareDates(date, end.date) < 0 || (date === end.date && effective.periodIndex(period) <= effective.periodIndex(end.period)));
@@ -62,13 +62,6 @@
     var latest = {};
     (moves || []).forEach(function (move) { latest[move.occurrenceId] = move; });
     var appliedMoves = (moves || []).filter(function (move) { return latest[move.occurrenceId] === move; });
-    var targetSlots = {};
-    if (!appliedMoves.every(function (move) {
-      var key = move.toDate + '|' + move.toPeriod;
-      if (targetSlots[key]) { return false; }
-      targetSlots[key] = true;
-      return true;
-    })) { return false; }
     return datesToCheck.every(function (date) {
       var occurrences = effective.getEffectiveOccurrencesOn(date, moves);
       var instructionalWeekday = effective.instructionalWeekday(date);
@@ -151,10 +144,25 @@
     return plan.moves.reduce(function (result, move) { if (result.indexOf(move.fromDate) === -1) { result.push(move.fromDate); } if (result.indexOf(move.toDate) === -1) { result.push(move.toDate); } return result; }, []);
   }
 
-  function summarize(covered, moves, unresolved, reachedLimit, exploredNodes) {
+  function occurrenceIds(items) {
+    var seen = {};
+    return (items || []).map(function (item) {
+      return typeof item === 'string' ? item : item && item.occurrence && item.occurrence.occurrenceId || item && item.occurrenceId;
+    }).filter(function (id) {
+      if (!id || seen[id]) { return false; }
+      seen[id] = true;
+      return true;
+    });
+  }
+
+  function summarize(affectedIds, moves, reachedLimit, exploredNodes, diagnostics) {
+    var moved = {};
+    (moves || []).forEach(function (move) { moved[move.occurrenceId] = true; });
+    var coveredIds = (affectedIds || []).filter(function (id) { return moved[id]; });
+    var unresolvedIds = (affectedIds || []).filter(function (id) { return !moved[id]; });
     var teachers = {};
     moves.forEach(function (move) { teachers[move.teacher] = true; });
-    return { covered: covered.length, workload: moves.reduce(function (total, move) { return total + app.scoring.calculateWorkloadScore(move.teacher, dates.weekdayOf(move.toDate), move.toPeriod); }, 0), participants: Object.keys(teachers).length, distance: moves.reduce(function (total, move) { return total + Math.abs(dates.daysBetween(move.fromDate, move.toDate)); }, 0), sameWeek: moves.filter(function (move) { return dates.isSameWeek(move.fromDate, move.toDate); }).length, searchReachedLimit: reachedLimit, exploredNodes: exploredNodes };
+    return { covered: coveredIds.length, affected: affectedIds.length, unresolved: unresolvedIds.length, workload: moves.reduce(function (total, move) { return total + app.scoring.calculateWorkloadScore(move.teacher, dates.weekdayOf(move.toDate), move.toPeriod); }, 0), participants: Object.keys(teachers).length, distance: moves.reduce(function (total, move) { return total + Math.abs(dates.daysBetween(move.fromDate, move.toDate)); }, 0), sameWeek: moves.filter(function (move) { return dates.isSameWeek(move.fromDate, move.toDate); }).length, searchReachedLimit: reachedLimit, exploredNodes: exploredNodes, searchStopReason: diagnostics && diagnostics.stopReason || 'completed', firstFullSolutionNode: diagnostics && diagnostics.firstFullSolutionNode || null };
   }
 
   function compareBatch(left, right) {
@@ -162,82 +170,111 @@
     return b.covered - a.covered || a.workload - b.workload || a.participants - b.participants || a.distance - b.distance || b.sameWeek - a.sameWeek;
   }
 
-  function finalizeSearchResults(results, reachedLimit, explored) {
+  function finalizeSearchResults(results, reachedLimit, explored, diagnostics) {
     var output = results.sort(compareBatch).slice(0, 3);
     output.searchReachedLimit = reachedLimit;
     output.exploredNodes = explored;
-    output.forEach(function (result) { result.scoreSummary.searchReachedLimit = reachedLimit; result.scoreSummary.exploredNodes = explored; });
+    output.diagnostics = diagnostics;
+    output.forEach(function (result) {
+      result.scoreSummary.searchReachedLimit = reachedLimit;
+      result.scoreSummary.exploredNodes = explored;
+      result.scoreSummary.searchStopReason = diagnostics.stopReason;
+      result.scoreSummary.firstFullSolutionNode = diagnostics.firstFullSolutionNode;
+    });
     return output;
+  }
+
+  function searchPlans(prefix, affectedItems, candidateMap, confirmedMoves, limit) {
+    var affectedIds = occurrenceIds(affectedItems);
+    var affectedById = {};
+    affectedItems.forEach(function (item) { affectedById[item.occurrence.occurrenceId] = item; });
+    var affected = affectedIds.map(function (id) { return affectedById[id]; });
+    affected.sort(function (left, right) {
+      var count = candidateMap[left.occurrence.occurrenceId].length - candidateMap[right.occurrence.occurrenceId].length;
+      return count || left.occurrence.occurrenceId.localeCompare(right.occurrence.occurrenceId);
+    });
+    var explored = 0;
+    var reachedLimit = false;
+    var stopSearch = false;
+    var results = [];
+    var resultKeys = {};
+    var diagnostics = { affectedCount: affectedIds.length, candidateCounts: {}, bestCoverage: 0, unresolvedOccurrenceIds: affectedIds.slice(), firstFullSolutionNode: null, stopReason: 'completed' };
+    affected.forEach(function (item) { diagnostics.candidateCounts[item.occurrence.occurrenceId] = candidateMap[item.occurrence.occurrenceId].length; });
+
+    function addResult(chosen) {
+      var moves = chosen.reduce(function (all, plan) { return all.concat(plan.moves); }, []);
+      var summary = summarize(affectedIds, moves, reachedLimit, explored, diagnostics);
+      var unresolved = affectedIds.filter(function (id) { return !moves.some(function (move) { return move.occurrenceId === id; }); });
+      var key = unresolved.join('|') + '::' + moves.map(function (move) { return move.occurrenceId + '>' + move.toDate + '@' + move.toPeriod; }).sort().join('|');
+      if (resultKeys[key]) { return; }
+      resultKeys[key] = true;
+      if (summary.covered > diagnostics.bestCoverage) {
+        diagnostics.bestCoverage = summary.covered;
+        diagnostics.unresolvedOccurrenceIds = unresolved.slice();
+      }
+      if (summary.covered === affectedIds.length && diagnostics.firstFullSolutionNode === null) { diagnostics.firstFullSolutionNode = explored; }
+      results.push({ id: prefix + '-' + results.length, status: 'draft', leaveRequestIds: [], affectedOccurrenceIds: affectedIds.slice(), moves: moves, unresolvedOccurrenceIds: unresolved, scoreSummary: summary, explanation: { plans: chosen } });
+      if (summary.covered === affectedIds.length && results.filter(function (result) { return result.unresolvedOccurrenceIds.length === 0; }).length >= 3) {
+        stopSearch = true;
+        diagnostics.stopReason = 'full_solution_found';
+      }
+    }
+
+    function search(index, chosen, used) {
+      if (reachedLimit || stopSearch) { return; }
+      if (explored >= limit) { reachedLimit = true; diagnostics.stopReason = 'search_limit'; addResult(chosen); return; }
+      explored += 1;
+      if (index === affected.length) { addResult(chosen); return; }
+      var item = affected[index];
+      var plans = candidateMap[item.occurrence.occurrenceId];
+      plans.forEach(function (plan) {
+        if (reachedLimit || stopSearch) { return; }
+        var ids = plan.moves.map(function (move) { return move.occurrenceId; });
+        var selected = chosen.reduce(function (all, selectedPlan) { return all.concat(selectedPlan.moves); }, []);
+        var moves = (confirmedMoves || []).concat(selected, plan.moves);
+        if (!ids.some(function (id) { return used[id]; }) && noConflicts(planDates({ moves: moves }), moves)) {
+          var nextUsed = Object.assign({}, used);
+          ids.forEach(function (id) { nextUsed[id] = true; });
+          search(index + 1, chosen.concat([plan]), nextUsed);
+        }
+      });
+      if (!reachedLimit && !stopSearch) { search(index + 1, chosen, used); }
+    }
+
+    search(0, [], {});
+    if (!results.length) { addResult([]); }
+    return finalizeSearchResults(results, reachedLimit, explored, diagnostics);
   }
 
   function solveBatch(leaveRequest, affectedOccurrences, confirmedMoves, allLeaves, options) {
     var limit = (options && options.searchLimit) || 600;
-    var explored = 0;
-    var reachedLimit = false;
-    var affected = affectedOccurrences.slice();
+    var affected = occurrenceIds(affectedOccurrences).map(function (id) {
+      return affectedOccurrences.filter(function (occurrence) { return occurrence.occurrenceId === id; })[0];
+    });
     if (options && options.businessTime && affected.some(function (occurrence) { return !isAllowedByBusinessTime(occurrence, options.businessTime); })) { return []; }
     var candidateMap = {};
     affected.forEach(function (occurrence) { candidateMap[occurrence.occurrenceId] = solveSingle(leaveRequest, occurrence, confirmedMoves, allLeaves, options).concat(solveCycles(leaveRequest, occurrence, confirmedMoves, allLeaves, options)); });
-    affected.sort(function (left, right) { return candidateMap[left.occurrenceId].length - candidateMap[right.occurrenceId].length || dates.compareDates(left.date, right.date); });
-    var results = [];
-    function search(index, chosen, unresolved, usedOccurrences) {
-      explored += 1;
-      if (explored > limit) { reachedLimit = true; return; }
-      if (index === affected.length) {
-        var moves = chosen.reduce(function (all, plan) { return all.concat(plan.moves); }, []);
-        results.push({ id: 'batch-' + leaveRequest.id + '-' + results.length, status: 'draft', leaveRequestIds: [leaveRequest.id], moves: moves, unresolvedOccurrenceIds: unresolved.map(function (item) { return item.occurrenceId; }), scoreSummary: summarize(chosen.map(function (plan) { return plan.id; }), moves, unresolved, reachedLimit, explored), explanation: { plans: chosen } });
-        return;
-      }
-      var occurrence = affected[index];
-      candidateMap[occurrence.occurrenceId].forEach(function (plan) {
-        var ids = plan.moves.map(function (move) { return move.occurrenceId; });
-        var combined = (confirmedMoves || []).concat(chosen.reduce(function (all, selected) { return all.concat(selected.moves); }, []), plan.moves);
-        if (!ids.some(function (id) { return usedOccurrences[id]; }) && noConflicts(planDates({ moves: combined }), combined)) {
-          var nextUsed = Object.assign({}, usedOccurrences); ids.forEach(function (id) { nextUsed[id] = true; });
-          search(index + 1, chosen.concat([plan]), unresolved, nextUsed);
-        }
-      });
-      search(index + 1, chosen, unresolved.concat([occurrence]), usedOccurrences);
-    }
-    search(0, [], [], {});
-    return finalizeSearchResults(results, reachedLimit, explored);
+    var entries = affected.map(function (occurrence) { return { occurrence: occurrence, leave: leaveRequest }; });
+    var output = searchPlans('batch-' + leaveRequest.id, entries, candidateMap, confirmedMoves, limit);
+    output.forEach(function (plan) { plan.leaveRequestIds = [leaveRequest.id]; });
+    return output;
   }
 
   function solveConcurrent(leaveEntries, confirmedMoves, options) {
     var leaves = leaveEntries.map(function (entry) { return entry.leaveRequest; });
-    var affected = leaveEntries.reduce(function (items, entry) {
+    var inputAffected = leaveEntries.reduce(function (items, entry) {
       return items.concat(entry.affected.map(function (occurrence) { return { occurrence: occurrence, leave: entry.leaveRequest }; }));
     }, []);
     var limit = (options && options.searchLimit) || 900;
-    var explored = 0;
-    var reachedLimit = false;
+    var affectedById = {};
+    inputAffected.forEach(function (item) { if (!affectedById[item.occurrence.occurrenceId]) { affectedById[item.occurrence.occurrenceId] = item; } });
+    var affected = Object.keys(affectedById).sort().map(function (id) { return affectedById[id]; });
     var candidates = {};
     if (options && options.businessTime && affected.some(function (item) { return !isAllowedByBusinessTime(item.occurrence, options.businessTime); })) { return []; }
     affected.forEach(function (item) { candidates[item.occurrence.occurrenceId] = solveSingle(item.leave, item.occurrence, confirmedMoves, leaves, options).concat(solveCycles(item.leave, item.occurrence, confirmedMoves, leaves, options)); });
-    affected.sort(function (left, right) { return candidates[left.occurrence.occurrenceId].length - candidates[right.occurrence.occurrenceId].length || dates.compareDates(left.occurrence.date, right.occurrence.date); });
-    var results = [];
-    function search(index, chosen, unresolved, used) {
-      explored += 1;
-      if (explored > limit) { reachedLimit = true; return; }
-      if (index === affected.length) {
-        var moves = chosen.reduce(function (all, plan) { return all.concat(plan.moves); }, []);
-        results.push({ id: 'concurrent-' + Date.now() + '-' + results.length, status: 'draft', leaveRequestIds: leaves.map(function (leave) { return leave.id; }), moves: moves, unresolvedOccurrenceIds: unresolved.map(function (item) { return item.occurrence.occurrenceId; }), scoreSummary: summarize(chosen, moves, unresolved, reachedLimit, explored), explanation: { plans: chosen, leaveEntries: leaveEntries } });
-        return;
-      }
-      var item = affected[index];
-      candidates[item.occurrence.occurrenceId].forEach(function (plan) {
-        var ids = plan.moves.map(function (move) { return move.occurrenceId; });
-        var selected = chosen.reduce(function (all, plan) { return all.concat(plan.moves); }, []);
-        var moves = (confirmedMoves || []).concat(selected, plan.moves);
-        if (!ids.some(function (id) { return used[id]; }) && noConflicts(planDates({ moves: moves }), moves)) {
-          var nextUsed = Object.assign({}, used); ids.forEach(function (id) { nextUsed[id] = true; });
-          search(index + 1, chosen.concat([plan]), unresolved, nextUsed);
-        }
-      });
-      search(index + 1, chosen, unresolved.concat([item]), used);
-    }
-    search(0, [], [], {});
-    return finalizeSearchResults(results, reachedLimit, explored);
+    var output = searchPlans('concurrent-' + Date.now(), affected, candidates, confirmedMoves, limit);
+    output.forEach(function (plan) { plan.leaveRequestIds = leaves.map(function (leave) { return leave.id; }); });
+    return output;
   }
 
   app.exchangeSolver = { createLeaveRequest: createLeaveRequest, leaveReasonLabel: leaveReasonLabel, solveSingle: solveSingle, solveCycles: solveCycles, solveBatch: solveBatch, solveConcurrent: solveConcurrent, noConflicts: noConflicts, maxConsecutive: maxConsecutive, occurrenceMove: occurrenceMove };

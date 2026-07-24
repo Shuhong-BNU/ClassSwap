@@ -192,6 +192,18 @@
 
     function activeMoves() { return app.versioning.activeMoves(state); }
 
+    function unresolvedLeaveOccurrenceIds() {
+      var resolved = {};
+      activeMoves().forEach(function (move) { resolved[move.occurrenceId] = true; });
+      var unresolved = {};
+      leaveBatch.forEach(function (entry) {
+        (entry.affected || []).forEach(function (occurrence) {
+          if (!resolved[occurrence.occurrenceId]) { unresolved[occurrence.occurrenceId] = true; }
+        });
+      });
+      return Object.keys(unresolved);
+    }
+
     function showPanel(panelId) {
       Array.from(document.querySelectorAll('.panel')).forEach(function (panel) { panel.hidden = panel.id !== panelId; });
       Array.from(document.querySelectorAll('.tab')).forEach(function (tab) { tab.classList.toggle('is-active', tab.getAttribute('data-section') === panelId); });
@@ -1226,7 +1238,7 @@
       }
       var mode = byId('queryGrade').checked ? 'grade' : 'teacher';
       var target = mode === 'grade' ? byId('scheduleGradeSelect').value : byId('scheduleTeacherSelect').value;
-      ui.renderWeeklySchedule(normalizeWeekInput() || byId('weekInput').value, mode, target, activeMoves());
+      ui.renderWeeklySchedule(normalizeWeekInput() || byId('weekInput').value, mode, target, activeMoves(), unresolvedLeaveOccurrenceIds());
       byId('scheduleStatus').textContent = state.versions.length ? '已应用 ' + activeMoves().length + ' 条移动' : '按基础课表显示';
     }
 
@@ -1236,7 +1248,7 @@
       input.value = date;
       var info = app.effectiveSchedule.dateScheduleInfo(date);
       byId('dayCalendarStatus').textContent = info.label || (info.isMakeupWorkday ? '调休补课｜按' + info.weekday + '课表' : '正常上课日');
-      ui.renderDailySchedule(date, activeMoves());
+      ui.renderDailySchedule(date, activeMoves(), unresolvedLeaveOccurrenceIds());
       byId('scheduleStatus').textContent = state.versions.length ? '已应用 ' + activeMoves().length + ' 条移动' : '按基础课表显示';
     }
 
@@ -1323,6 +1335,14 @@
         var classification = entry.leaveRequest.leaveType === 'personal' ? '因私请假' : entry.leaveRequest.leaveType === 'official' ? '因公请假' : '未分类';
         text.lastChild.textContent = entry.leaveRequest.startDate + ' ' + entry.leaveRequest.startPeriod + ' 至 ' + entry.leaveRequest.endDate + ' ' + entry.leaveRequest.endPeriod + '｜' + classification + '｜' + (entry.leaveRequest.reason || '未填写原因');
         row.appendChild(text);
+        var affectedList = document.createElement('ul');
+        affectedList.className = 'move-list';
+        entry.affected.forEach(function (occurrence) {
+          var affectedItem = document.createElement('li');
+          affectedItem.textContent = occurrence.date + ' ' + occurrence.period + ' · ' + model.gradeName(occurrence.grade) + ' · ' + model.subjectName(occurrence.subject);
+          affectedList.appendChild(affectedItem);
+        });
+        row.appendChild(affectedList);
         var remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'icon-button';
@@ -1470,7 +1490,7 @@
         item.textContent = selectedPlan && item.getAttribute('data-plan-id') === selectedPlan.id ? '已选择' : '选择此方案';
       });
       byId('saveDraftBtn').disabled = !selectedPlan;
-      setMessage('已选择方案，可保存为草稿。', true);
+      setMessage(selectedPlan && selectedPlan.unresolvedOccurrenceIds.length ? '已选择部分候选，可保存为未完整草稿，但不能确认。' : '已选择完整方案，可保存为草稿。', true);
     });
 
     byId('saveDraftBtn').addEventListener('click', function () {
@@ -1536,7 +1556,7 @@
         card.className = 'history-card';
         var heading = document.createElement('div');
         heading.className = 'history-heading';
-        heading.textContent = draft.id + ' · ' + draft.moves.length + '条移动';
+        heading.textContent = draft.id + ' · ' + draft.moves.length + '条移动' + (app.versioning.canConfirm(draft) ? '' : ' · 未完整草稿');
         card.appendChild(heading);
         card.appendChild(moveList(draft.moves));
         var actions = document.createElement('div');
@@ -1545,7 +1565,8 @@
         confirm.type = 'button';
         confirm.className = 'btn btn-primary btn-small';
         confirm.setAttribute('data-confirm-draft', draft.id);
-        confirm.textContent = '确定草稿';
+        confirm.textContent = app.versioning.canConfirm(draft) ? '确定草稿' : '未覆盖全部请假课程，不能确定';
+        confirm.disabled = !app.versioning.canConfirm(draft);
         actions.appendChild(confirm);
         appendRelatedLeaveAction(actions, (draft.leaveRequestIds || []).filter(function (id) { return typeof id === 'string' && id; }));
         var remove = document.createElement('button');

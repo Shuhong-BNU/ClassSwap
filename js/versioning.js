@@ -5,12 +5,20 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function unresolvedIds(plan) {
+    return Array.isArray(plan && plan.unresolvedOccurrenceIds) ? plan.unresolvedOccurrenceIds.filter(function (id) { return typeof id === 'string' && id; }) : [];
+  }
+
+  function canConfirm(plan) {
+    return unresolvedIds(plan).length === 0;
+  }
+
   function activeMoves(state) {
     return clone(state.confirmedPlans.filter(function (plan) { return !plan.reverted; }).reduce(function (moves, plan) { return moves.concat(plan.moves); }, []));
   }
 
   function createDraft(state, plan, reason, notes) {
-    var draft = { id: 'draft-' + Date.now(), status: 'draft', leaveRequestIds: (plan.leaveRequestIds || []).slice(), moves: clone(plan.moves || []), unresolvedOccurrenceIds: (plan.unresolvedOccurrenceIds || []).slice(), scoreSummary: clone(plan.scoreSummary || {}), reason: reason || '', notes: notes || '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    var draft = { id: 'draft-' + Date.now(), status: 'draft', leaveRequestIds: (plan.leaveRequestIds || []).slice(), affectedOccurrenceIds: (plan.affectedOccurrenceIds || []).slice(), moves: clone(plan.moves || []), unresolvedOccurrenceIds: unresolvedIds(plan), scoreSummary: clone(plan.scoreSummary || {}), reason: reason || '', notes: notes || '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     state.drafts.push(draft);
     return draft;
   }
@@ -18,6 +26,7 @@
   function confirmDraft(state, draftId) {
     var draft = state.drafts.find(function (item) { return item.id === draftId; });
     if (!draft) { return { ok: false, error: '未找到草稿。' }; }
+    if (!canConfirm(draft)) { return { ok: false, error: '当前草稿尚未覆盖全部请假课程，不能确认并应用。' }; }
     var number = state.versions.length + 1;
     var versionMoves = clone(draft.moves);
     var version = { versionNumber: 'V' + number, timestamp: new Date().toISOString(), actionType: 'confirm', sourceDraftId: draft.id, leaveRequests: draft.leaveRequestIds.slice(), moves: versionMoves, reason: draft.reason, notes: draft.notes, stateSnapshot: { activeMoves: activeMoves(state).concat(clone(versionMoves)) } };
@@ -45,5 +54,5 @@
     return moves.map(function (move) { return { before: '调整前：' + move.fromDate + ' ' + move.fromPeriod + ' ' + move.grade + move.subject + ' ' + move.teacher, after: '调整后：' + move.toDate + ' ' + move.toPeriod + ' ' + move.grade + move.subject + ' ' + move.teacher }; });
   }
 
-  app.versioning = { activeMoves: activeMoves, createDraft: createDraft, confirmDraft: confirmDraft, createDraftFromVersion: createDraftFromVersion, revertVersion: revertVersion, diff: diff };
+  app.versioning = { activeMoves: activeMoves, createDraft: createDraft, confirmDraft: confirmDraft, createDraftFromVersion: createDraftFromVersion, revertVersion: revertVersion, diff: diff, unresolvedIds: unresolvedIds, canConfirm: canConfirm };
 }(window.CourseScheduler));

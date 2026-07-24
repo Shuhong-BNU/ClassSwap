@@ -59,6 +59,8 @@ for (const file of [
   'js/date-utils.js',
   'js/business-time.js',
   'js/effective-schedule.js',
+  'js/scoring.js',
+  'js/exchange-solver.js',
   'js/storage.js',
   'js/versioning.js',
   'js/ui.js'
@@ -70,6 +72,7 @@ const app = globalThis.CourseScheduler;
 const model = app.model;
 const effective = app.effectiveSchedule;
 const versioning = app.versioning;
+const exchangeSolver = app.exchangeSolver;
 const scheduleDate = '2026-01-05';
 
 function assert(condition, message) {
@@ -510,4 +513,53 @@ Deno.test('长教师名和长学科完整显示且课表样式允许换行', asy
   } finally {
     model.hydrate(before);
   }
+});
+
+Deno.test('未解决请假覆盖教师、年级和全校日课表，不伪装为正常授课', function () {
+  const unresolved = [math.occurrenceId];
+  assertEquals(effective.getTeacherSlotProjection(math.teacher, scheduleDate, math.period, [], unresolved).status, 'leave_unresolved', '教师投影未显示请假未解决');
+  assertEquals(effective.getGradeSlotProjection(math.grade, scheduleDate, math.period, [], unresolved).status, 'leave_unresolved', '年级投影未显示请假未解决');
+  app.ui.renderDailySchedule(scheduleDate, [], unresolved);
+  assert(elements.weeklyScheduleResult.textContent.includes('请假未解决'), '全校日课表未显示请假未解决');
+});
+
+Deno.test('不同年级同一目标日期节次不被全局目标时段键错误合并', function () {
+  const other = course('五年级', scheduleDate, '第四节');
+  const moves = [
+    move(math, '2026-01-06', '第一节'),
+    move(other, '2026-01-06', '第一节')
+  ];
+  assert(exchangeSolver.noConflicts([], moves), '不同年级的同一目标节次被错误视为全校冲突');
+});
+
+Deno.test('多人求解的覆盖集合完整且输入顺序不改变最大覆盖结论', function () {
+  const first = math;
+  const second = effective.baseOccurrencesOn(scheduleDate).find(function (item) {
+    return item.teacher !== first.teacher;
+  });
+  const firstLeave = exchangeSolver.createLeaveRequest({ id: 'synthetic-a', teacher: first.teacher, startDate: scheduleDate, startPeriod: first.period, endDate: scheduleDate, endPeriod: first.period }, []);
+  const secondLeave = exchangeSolver.createLeaveRequest({ id: 'synthetic-b', teacher: second.teacher, startDate: scheduleDate, startPeriod: second.period, endDate: scheduleDate, endPeriod: second.period }, []);
+  const forward = exchangeSolver.solveConcurrent([firstLeave, secondLeave], [], { searchLimit: 900 });
+  const reversed = exchangeSolver.solveConcurrent([
+    { leaveRequest: secondLeave.leaveRequest, affected: secondLeave.affected.slice().reverse() },
+    { leaveRequest: firstLeave.leaveRequest, affected: firstLeave.affected.slice().reverse() }
+  ], [], { searchLimit: 900 });
+  const expected = new Set(firstLeave.affected.concat(secondLeave.affected).map(function (item) { return item.occurrenceId; }));
+  [forward, reversed].forEach(function (plans) {
+    const best = plans[0];
+    const covered = new Set(best.moves.map(function (move) { return move.occurrenceId; }).filter(function (id) { return expected.has(id); }));
+    const unresolved = new Set(best.unresolvedOccurrenceIds);
+    assertEquals(covered.size + unresolved.size, expected.size, '覆盖与未解决集合没有完整划分 affected');
+    expected.forEach(function (id) { assert(covered.has(id) || unresolved.has(id), 'affected 课程被静默丢失：' + id); });
+    assertEquals(best.scoreSummary.covered, covered.size, 'coverage 数字与实际 move 覆盖不一致');
+  });
+  assertEquals(forward[0].scoreSummary.covered, reversed[0].scoreSummary.covered, '输入顺序改变了最大覆盖结论');
+});
+
+Deno.test('部分方案可保存草稿但不能确认或生成 active moves', function () {
+  const state = app.storage.defaultState();
+  const draft = versioning.createDraft(state, { leaveRequestIds: [], affectedOccurrenceIds: [math.occurrenceId], moves: [], unresolvedOccurrenceIds: [math.occurrenceId] }, '', '');
+  const result = versioning.confirmDraft(state, draft.id);
+  assert(!result.ok, '部分方案仍被确认');
+  assertEquals(versioning.activeMoves(state).length, 0, '部分方案生成了 active moves');
 });

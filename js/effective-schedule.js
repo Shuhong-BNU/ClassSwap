@@ -182,7 +182,13 @@
     return getEffectiveOccurrencesOn(date, moves).filter(function (item) { return item.grade === grade; });
   }
 
-  function getTeacherSlotProjection(teacherId, date, period, moves) {
+  function unresolvedMap(unresolvedOccurrenceIds) {
+    var result = {};
+    (unresolvedOccurrenceIds || []).forEach(function (id) { result[id] = true; });
+    return result;
+  }
+
+  function getTeacherSlotProjection(teacherId, date, period, moves, unresolvedOccurrenceIds) {
     var weekday = instructionalWeekday(date);
     var planned = data.courses.find(function (course) {
       return course.weekday === weekday && course.period === period && course.teacher === teacherId;
@@ -199,6 +205,9 @@
     if (original) {
       var originalEffective = getOccurrence(original.occurrenceId, appliedMoves);
       if (originalEffective && originalEffective.date === date && originalEffective.period === period) {
+        if (unresolvedMap(unresolvedOccurrenceIds)[original.occurrenceId]) {
+          return { status: 'leave_unresolved', actual: originalEffective, original: original };
+        }
         return { status: 'normal', actual: originalEffective, original: original };
       }
 
@@ -223,7 +232,7 @@
     return { status: isAtOriginalSlot(actual, date, period) ? 'normal' : 'moved_in', actual: actual, original: null };
   }
 
-  function getGradeSlotProjection(grade, date, period, moves) {
+  function getGradeSlotProjection(grade, date, period, moves, unresolvedOccurrenceIds) {
     if (isBlockedSlot(date, period, grade)) {
       return { status: 'blocked', actual: null, original: null, label: blockedSlotInfo(date, period, grade).label };
     }
@@ -236,6 +245,9 @@
     }) || null;
     if (!actual) {
       return { status: 'no_class', actual: null, original: original };
+    }
+    if (original && unresolvedMap(unresolvedOccurrenceIds)[original.occurrenceId]) {
+      return { status: 'leave_unresolved', actual: actual, original: original };
     }
     return { status: isAtOriginalSlot(actual, date, period) ? 'normal' : 'moved_in', actual: actual, original: original };
   }
