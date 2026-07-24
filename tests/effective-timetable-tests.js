@@ -524,12 +524,30 @@ Deno.test('未解决请假覆盖教师、年级和全校日课表，不伪装为
 });
 
 Deno.test('不同年级同一目标日期节次不被全局目标时段键错误合并', function () {
-  const other = course('五年级', scheduleDate, '第四节');
-  const moves = [
-    move(math, '2026-01-06', '第一节'),
-    move(other, '2026-01-06', '第一节')
-  ];
-  assert(exchangeSolver.noConflicts([], moves), '不同年级的同一目标节次被错误视为全校冲突');
+  const nextDate = '2026-01-06';
+  const originals = effective.baseOccurrencesOn(scheduleDate);
+  const targets = effective.baseOccurrencesOn(nextDate);
+  const candidates = [];
+  originals.forEach(function (original) {
+    targets.forEach(function (target) {
+      if (original.grade !== target.grade) { return; }
+      const moves = [move(original, target.date, target.period), move(target, original.date, original.period)];
+      if (exchangeSolver.noConflicts([scheduleDate, nextDate], moves)) {
+        candidates.push({ grade: original.grade, targetPeriod: target.period, moves: moves });
+      }
+    });
+  });
+  let pair = null;
+  candidates.some(function (left, index) {
+    return candidates.slice(index + 1).some(function (right) {
+      if (left.grade === right.grade || left.targetPeriod !== right.targetPeriod) { return false; }
+      if (!exchangeSolver.noConflicts([scheduleDate, nextDate], left.moves.concat(right.moves))) { return false; }
+      pair = [left, right];
+      return true;
+    });
+  });
+  assert(pair, '测试夹具未找到合法的跨年级同目标时段交换链');
+  assert(exchangeSolver.noConflicts([scheduleDate, nextDate], pair[0].moves.concat(pair[1].moves)), '不同年级的同一目标节次被错误视为全校冲突');
 });
 
 Deno.test('多人求解的覆盖集合完整且输入顺序不改变最大覆盖结论', function () {
