@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from server.app import create_server
+from server.migrations import LATEST_SCHEMA_VERSION
 
 
 class Stage3ApiTests(unittest.TestCase):
@@ -289,7 +290,7 @@ class Stage3ApiTests(unittest.TestCase):
             self.assertIn("manifest.json", archive.namelist())
             self.assertIn("course-scheduler.sqlite3", archive.namelist())
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
-        self.assertEqual(manifest["schema_version"], 4)
+            self.assertEqual(manifest["schema_version"], LATEST_SCHEMA_VERSION)
         self.assertEqual(
             manifest["format"],
             "classswap-public-demo-backup",
@@ -353,7 +354,7 @@ class Stage3ApiTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNotNone(automatic_record)
         self.assertEqual(automatic_record["reason"], "before_restore")
-        self.assertEqual(automatic_record["schema_version"], 4)
+        self.assertEqual(automatic_record["schema_version"], LATEST_SCHEMA_VERSION)
         automatic_path = self.data_dir / automatic_record["filename"]
         self.assertTrue(automatic_path.is_file())
         self.assertTrue(zipfile.is_zipfile(automatic_path))

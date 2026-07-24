@@ -149,7 +149,7 @@ flowchart LR
 
 浏览器负责交互、日期投影、会话 metadata 和北京时间展示；Python HTTP 服务负责 origin 边界、事务、迁移、审计、备份、ZIP 校验、导入和统计。SQLite 是业务事实源，localStorage 不保存 HTTP 模式业务副本。
 
-当前 schema 为 4：迁移 1 建立基础关系表，迁移 2 补充请假/方案兼容和 move 约束，迁移 3 加入 `semester_activation_history`，迁移 4 加入请假性质/原因分类。`schedule_versions` 保存追加式状态快照，`schedule_version_moves` 保存不可变 move 快照，`audit_events` 保存成功/失败操作的追加式证据。完整表语义见[数据库结构](DATABASE_SCHEMA.md)。
+当前 schema 为 5：迁移 1 建立基础关系表，迁移 2 补充请假/方案兼容和 move 约束，迁移 3 加入 `semester_activation_history`，迁移 4 加入请假性质/原因分类，迁移 5 将方案和版本的目标时段唯一约束拆分为教师与年级资源索引。课程实例在方案或版本内仍由其自身标识唯一。`schedule_versions` 保存追加式状态快照，`schedule_version_moves` 保存不可变 move 快照，`audit_events` 保存成功/失败操作的追加式证据。完整表语义见[数据库结构](DATABASE_SCHEMA.md)。
 
 ## 9. 标准 ZIP、环境与数据边界
 

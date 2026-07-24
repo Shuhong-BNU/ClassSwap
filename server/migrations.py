@@ -325,11 +325,26 @@ ALTER TABLE leave_items ADD COLUMN reason_code TEXT NOT NULL DEFAULT '';
 CREATE INDEX leave_items_classification ON leave_items(leave_type, reason_code);
 """
 
+MIGRATION_005 = """
+DROP INDEX IF EXISTS plan_moves_target_slot;
+DROP INDEX IF EXISTS schedule_version_moves_target_slot;
+
+CREATE UNIQUE INDEX IF NOT EXISTS plan_moves_teacher_target_slot
+ON plan_moves(plan_id, teacher_id, to_date, to_period);
+CREATE UNIQUE INDEX IF NOT EXISTS plan_moves_grade_target_slot
+ON plan_moves(plan_id, grade_id, to_date, to_period);
+CREATE UNIQUE INDEX IF NOT EXISTS schedule_version_moves_teacher_target_slot
+ON schedule_version_moves(version_id, teacher_id, to_date, to_period);
+CREATE UNIQUE INDEX IF NOT EXISTS schedule_version_moves_grade_target_slot
+ON schedule_version_moves(version_id, grade_id, to_date, to_period);
+"""
+
 MIGRATIONS: Sequence[tuple[int, str]] = (
     (1, MIGRATION_001),
     (2, MIGRATION_002),
     (3, MIGRATION_003),
     (4, MIGRATION_004),
+    (5, MIGRATION_005),
 )
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1][0]
 
@@ -392,6 +407,11 @@ def apply_migrations(
             )
             connection.commit()
             current = version
+        except sqlite3.IntegrityError as error:
+            connection.rollback()
+            raise DatabaseCompatibilityError(
+                f"Database data violates schema migration {version}; no changes were applied."
+            ) from error
         except Exception:
             connection.rollback()
             raise

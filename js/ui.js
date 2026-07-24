@@ -100,6 +100,16 @@
     var original = projection.original;
     var slot = document.createElement('div');
 
+    if (projection.status === 'leave_unresolved') {
+      cell.className = 'course-cell leave-unresolved-cell status-leave-unresolved';
+      slot.className = 'schedule-slot status-leave-unresolved';
+      appendSlotText(slot, '请假未解决', 'slot-status');
+      appendSlotText(slot, courseText(period, actual), 'slot-main');
+      appendSlotText(slot, '原教师：' + teacherName(original.teacher) + '；当前无替代安排', 'slot-meta');
+      cell.appendChild(slot);
+      return;
+    }
+
     if (projection.status === 'original_slot_reassigned') {
       cell.className = 'course-cell reassigned-cell status-original-slot-reassigned';
       slot.className = 'schedule-slot status-original-slot-reassigned';
@@ -122,6 +132,16 @@
 
   function renderGradeProjection(cell, projection, period) {
     var actual = projection.actual;
+    if (projection.status === 'leave_unresolved') {
+      var unresolvedSlot = document.createElement('div');
+      cell.className = 'course-cell leave-unresolved-cell status-leave-unresolved';
+      unresolvedSlot.className = 'schedule-slot status-leave-unresolved';
+      appendSlotText(unresolvedSlot, '请假未解决', 'slot-status');
+      appendSlotText(unresolvedSlot, period.id + ' · ' + model.subjectName(actual.subject), 'slot-main');
+      appendSlotText(unresolvedSlot, '原教师：' + teacherName(actual.teacher) + '；当前无替代安排', 'slot-meta');
+      cell.appendChild(unresolvedSlot);
+      return;
+    }
     var adjusted = projection.status !== 'normal';
     var slot = document.createElement('div');
     cell.className = adjusted ? 'course-cell moved-cell status-moved-in' : 'course-cell normal-cell status-normal';
@@ -196,7 +216,7 @@
     cell.appendChild(slot);
   }
 
-  function renderWeeklySchedule(date, mode, target, moves) {
+  function renderWeeklySchedule(date, mode, target, moves, unresolvedOccurrenceIds) {
     var container = getElement('weeklyScheduleResult');
     if (!container) { return; }
     container.innerHTML = '';
@@ -226,7 +246,7 @@
         }
         var currentDate = column.date;
         var cell = appendCell(row, '', 'td');
-        var projection = mode === 'grade' ? effective.getGradeSlotProjection(target, currentDate, period.id, moves) : effective.getTeacherSlotProjection(target, currentDate, period.id, moves);
+        var projection = mode === 'grade' ? effective.getGradeSlotProjection(target, currentDate, period.id, moves, unresolvedOccurrenceIds) : effective.getTeacherSlotProjection(target, currentDate, period.id, moves, unresolvedOccurrenceIds);
         renderScheduleProjection(cell, projection, mode, period);
       });
       body.appendChild(row);
@@ -242,6 +262,16 @@
     }
     if (!projection.actual) {
       renderEmptySlot(cell);
+      return;
+    }
+    if (projection.status === 'leave_unresolved') {
+      var unresolvedSlot = document.createElement('div');
+      cell.className = 'course-cell leave-unresolved-cell status-leave-unresolved';
+      unresolvedSlot.className = 'schedule-slot status-leave-unresolved';
+      appendSlotText(unresolvedSlot, '请假未解决', 'slot-status');
+      appendSlotText(unresolvedSlot, model.subjectName(projection.actual.subject), 'slot-main');
+      appendSlotText(unresolvedSlot, '原教师：' + teacherName(projection.actual.teacher) + '；当前无替代安排', 'slot-meta');
+      cell.appendChild(unresolvedSlot);
       return;
     }
     var adjusted = projection.status !== 'normal';
@@ -263,7 +293,7 @@
     cell.appendChild(slot);
   }
 
-  function renderDailySchedule(date, moves) {
+  function renderDailySchedule(date, moves, unresolvedOccurrenceIds) {
     var container = getElement('weeklyScheduleResult');
     if (!container) { return; }
     container.innerHTML = '';
@@ -299,7 +329,7 @@
       } else {
         data.grades.forEach(function (grade) {
           var cell = appendCell(row, '', 'td');
-          renderDailyProjection(cell, effective.getGradeSlotProjection(grade, date, period.id, moves), period);
+          renderDailyProjection(cell, effective.getGradeSlotProjection(grade, date, period.id, moves, unresolvedOccurrenceIds), period);
         });
       }
       body.appendChild(row);
@@ -342,11 +372,31 @@
     }
     plans.forEach(function (plan, index) {
       var card = document.createElement('article');
-      card.className = 'plan-card' + (index === 0 ? ' recommended' : '');
+      var unresolved = (plan.unresolvedOccurrenceIds || []).slice();
+      var affected = result.affected || [];
+      var affectedById = {};
+      affected.forEach(function (occurrence) { affectedById[occurrence.occurrenceId] = occurrence; });
+      var covered = plan.scoreSummary && plan.scoreSummary.covered || 0;
+      var total = plan.scoreSummary && plan.scoreSummary.affected || affected.length;
+      var complete = unresolved.length === 0 && covered === total;
+      card.className = 'plan-card' + (complete && index === 0 ? ' recommended' : '') + (complete ? '' : ' incomplete');
       card.setAttribute('data-plan-id', plan.id);
       var heading = document.createElement('div'); heading.className = 'plan-heading';
-      heading.textContent = (index === 0 ? '推荐方案' : '备选方案') + ' · 覆盖' + plan.scoreSummary.covered + '节 · 工作强度' + plan.scoreSummary.workload + (plan.scoreSummary.searchReachedLimit ? ' · 搜索达到上限' : '');
+      heading.textContent = (complete ? (index === 0 ? '推荐方案' : '备选方案') : '部分候选') + ' · 覆盖：' + covered + '/' + total + ' · 未解决：' + unresolved.length + ' · 工作强度' + plan.scoreSummary.workload;
       card.appendChild(heading);
+      var search = document.createElement('p'); search.className = 'technical-note';
+      search.textContent = complete ? '搜索状态：已找到完整方案' : (plan.scoreSummary.searchReachedLimit ? '搜索状态：搜索达到上限；尚未覆盖全部请假课程，不可确认。' : '搜索状态：无完整方案；尚未覆盖全部请假课程，不可确认。');
+      card.appendChild(search);
+      if (unresolved.length) {
+        var unresolvedList = document.createElement('ul'); unresolvedList.className = 'move-list unresolved-list';
+        unresolved.forEach(function (id) {
+          var occurrence = affectedById[id];
+          var item = document.createElement('li');
+          item.textContent = occurrence ? '未解决：' + teacherName(occurrence.teacher) + ' · ' + occurrence.date + ' ' + occurrence.period + ' · ' + model.gradeName(occurrence.grade) + ' · ' + model.subjectName(occurrence.subject) : '未解决课程：' + id;
+          unresolvedList.appendChild(item);
+        });
+        card.appendChild(unresolvedList);
+      }
       var sequence = document.createElement('p'); sequence.className = 'plan-sequence'; sequence.textContent = '完整交换顺序：' + plan.moves.map(function (move) { return move.fromDate + ' ' + move.fromPeriod + ' → ' + move.toDate + ' ' + move.toPeriod; }).join('；'); card.appendChild(sequence);
       var list = document.createElement('ul'); list.className = 'move-list';
       plan.moves.forEach(function (move) { list.appendChild(renderMove(move, plan.moves)); });

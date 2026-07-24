@@ -233,16 +233,41 @@
       var ids = plans[0].moves.map(function (move) { return move.occurrenceId; });
       assert(new Set(ids).size === ids.length && exchangeSolver.noConflicts(plans[0].moves.reduce(function (dates, move) { return dates.concat([move.fromDate, move.toDate]); }, []), plans[0].moves), '多节方案有重复课程或冲突');
     });
-    test('每个目标日期和节次最多接收一个课程实例', function () {
-      var occurrences = effectiveSchedule.baseOccurrencesOn('2026-01-05');
-      var first = occurrences.find(function (item) { return item.teacher === 'teacher-01' && item.period === '第三节'; });
-      var second = occurrences.find(function (item) { return item.teacher === 'teacher-02' && item.period === '第一节'; });
-      var moves = [exchangeSolver.occurrenceMove(first, '2026-01-10', '第一节'), exchangeSolver.occurrenceMove(second, '2026-01-10', '第一节')];
-      assert(!exchangeSolver.noConflicts(['2026-01-05', '2026-01-10'], moves), '两个课程实例进入了同一目标日期和节次');
+    test('目标时段分别校验教师和年级资源', function () {
+      var sourceDate = '2026-01-05';
+      var targetDate = '2026-01-06';
+      var candidates = [];
+      effectiveSchedule.baseOccurrencesOn(sourceDate).forEach(function (original) {
+        effectiveSchedule.baseOccurrencesOn(targetDate).forEach(function (target) {
+          if (original.grade !== target.grade) { return; }
+          var moves = [exchangeSolver.occurrenceMove(original, target.date, target.period), exchangeSolver.occurrenceMove(target, original.date, original.period)];
+          if (exchangeSolver.noConflicts([sourceDate, targetDate], moves)) {
+            candidates.push({ grade: original.grade, targetPeriod: target.period, moves: moves });
+          }
+        });
+      });
+      var pair = null;
+      candidates.some(function (left, index) {
+        return candidates.slice(index + 1).some(function (right) {
+          if (left.grade === right.grade || left.targetPeriod !== right.targetPeriod) { return false; }
+          if (!exchangeSolver.noConflicts([sourceDate, targetDate], left.moves.concat(right.moves))) { return false; }
+          pair = [left, right]; return true;
+        });
+      });
+      assert(pair, '未找到合法的同日同节并行交换合成夹具');
+      var legal = JSON.parse(JSON.stringify(pair[0].moves.concat(pair[1].moves)));
+      assert(exchangeSolver.noConflicts([sourceDate, targetDate], legal), '不同教师、不同年级的同日同节课程被错误拒绝');
+      var targetMoves = legal.filter(function (move) { return move.toDate === targetDate && move.toPeriod === pair[0].targetPeriod; });
+      var sameTeacher = JSON.parse(JSON.stringify(legal));
+      sameTeacher.find(function (move) { return move.occurrenceId === targetMoves[1].occurrenceId; }).teacher = targetMoves[0].teacher;
+      assert(!exchangeSolver.noConflicts([sourceDate, targetDate], sameTeacher), '同一教师的同日同节冲突未被拒绝');
+      var sameGrade = JSON.parse(JSON.stringify(legal));
+      sameGrade.find(function (move) { return move.occurrenceId === targetMoves[1].occurrenceId; }).grade = targetMoves[0].grade;
+      assert(!exchangeSolver.noConflicts([sourceDate, targetDate], sameGrade), '同一年级的同日同节冲突未被拒绝');
     });
     test('搜索上限返回可解释的当前方案', function () {
       var request = exchangeSolver.createLeaveRequest({ teacher: 'teacher-01', startDate: '2026-01-05', startPeriod: '第三节', endDate: '2026-01-06', endPeriod: '第二节' }, []);
-      var plans = exchangeSolver.solveBatch(request.leaveRequest, request.affected, [], [request.leaveRequest], { searchLimit: 20 });
+      var plans = exchangeSolver.solveBatch(request.leaveRequest, request.affected, [], [request.leaveRequest], { searchLimit: 1 });
       assert(plans.length > 0 && plans.searchReachedLimit && plans[0].scoreSummary.searchReachedLimit && plans.exploredNodes === plans[0].scoreSummary.exploredNodes && typeof plans.exploredNodes === 'number', '搜索上限或候选节点数未被标识');
     });
     test('多人请假使用统一方案并互相排除', function () {

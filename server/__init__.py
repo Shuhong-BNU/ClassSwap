@@ -1,3 +1,6 @@
 """Local shared-storage service for the course scheduler."""
 
-APPLICATION_VERSION = "2.0.0-local"
+from .release import CORE_VERSION
+
+
+APPLICATION_VERSION = CORE_VERSION

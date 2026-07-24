@@ -1,0 +1,12 @@
+{
+  "build_id": "source-20260724",
+  "core_version": "2.2.0",
+  "editions": {
+    "public-demo": {
+      "label": "公开演示版",
+      "product_name": "ClassSwap 公开脱敏版"
+    }
+  },
+  "git_commit": null,
+  "release_date": "2026-07-24"
+}

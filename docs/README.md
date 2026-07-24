@@ -19,6 +19,7 @@
 
 ## 部署与维护人员
 
+- [版本历史](VERSION_HISTORY.md)：公开演示版的产品版本语义。
 - [部署与运行](LOCAL_DEPLOYMENT.md)：Python 3.9+、本机服务、数据目录、健康检查和故障排查。
 - [备份、恢复与迁移](BACKUP_AND_RECOVERY.md)：完整迁移包、恢复保护和公开演示 reset 边界。
 - [维护指南](MAINTENANCE.md)：日常检查、学期维护、安全升级和发版前门禁。
@@ -29,7 +30,7 @@
 
 - [架构说明](ARCHITECTURE.md)：浏览器、HTTP、SQLite、版本、统计和 public-demo 边界。
 - [业务规则](BUSINESS_RULES.md)：冻结的请假、调课、校历、版本和并发规则。
-- [数据库结构](DATABASE_SCHEMA.md)：schema 4、迁移、关系表、版本快照和统计事实源。
+- [数据库结构](DATABASE_SCHEMA.md)：schema 5、迁移、关系表、版本快照和统计事实源。
 - [HTTP API](API.md)：本地 API 契约、revision、身份、备份和学期生命周期。
 - [项目全景规格与复现手册](PROJECT_SPECIFICATION_AND_REPRODUCTION.md)：需求追踪矩阵、目录地图和从合成数据复现。
 - [测试与验收](TESTING.md)：Python、Deno、页面 bootstrap 和完整性检查。

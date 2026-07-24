@@ -1,6 +1,6 @@
 # 数据库结构
 
-公开演示数据库默认为 `runtime/classswap_demo.sqlite3`。当前代码的最新 schema 为 **4**；启动时按编号迁移顺序事务化升级。数据库版本高于当前代码支持范围、或遇到未知既有表且缺少迁移元数据时，服务拒绝重建或降级。
+公开演示数据库默认为 `runtime/classswap_demo.sqlite3`。当前代码的最新 schema 为 **5**；启动时按编号迁移顺序事务化升级。数据库版本高于当前代码支持范围、或遇到未知既有表且缺少迁移元数据时，服务拒绝重建或降级。
 
 每个连接启用外键、WAL 和 busy timeout；写入使用 `BEGIN IMMEDIATE`，并由进程内锁串行化事务、备份和文件替换。
 
@@ -12,6 +12,9 @@
 | 2 | 请假/方案兼容字段、计划与请假关联、版本关联和 move 唯一约束 |
 | 3 | `semester_activation_history`，记录激活、撤回、保护备份和 revision |
 | 4 | `leave_items.leave_type`、`reason_code` 及分类索引，支持请假台账和统计 |
+| 5 | 在方案/版本父对象内按教师与年级资源约束目标时段，保留 occurrence 唯一约束 |
+
+Schema 5 的教师/年级索引均包含 `plan_id` 或 `version_id`。不同草稿和不同历史版本之间允许出现相同目标资源；同一方案或同一版本内部仍拒绝教师、年级或课程实例重复占用。
 
 `schema_meta` 保存已应用版本和标准时间；`app_meta` 保存 `data_revision`、应用/种子元数据和星期配置。每次写入以 `expected_revision` 校验，并在成功后递增全库 revision。
 

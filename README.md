@@ -58,7 +58,7 @@ ClassSwap 将候选调课、人工确认、实际课表和统计建立在同一�
 浏览器 JavaScript UI
   -> 本机 HTTP API
   -> Python 服务（事务、导入、统计、审计、备份）
-  -> SQLite（schema 4）
+  -> SQLite（schema 5）
 ```
 
 前端负责交互、具体日期课表投影和北京时间展示；Python 服务负责 HTTP 边界、SQLite 事务、学期 ZIP 生命周期、备份恢复和统计推导。草稿不改变实际课表，确认版本的 `activeMoves` 是实际课表和统计共同使用的当前事实。

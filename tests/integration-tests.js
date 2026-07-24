@@ -35,6 +35,23 @@
     await waitFor(function () { return !refresh.disabled; }, '实际课表刷新未完成');
     return targetDoc.querySelector('#weeklyScheduleResult').textContent;
   }
+  async function renderDayScheduleIn(targetWin, targetDoc, date) {
+    showIn(targetDoc, 'schedulePanel');
+    clickIn(targetDoc, '#queryDay');
+    valueIn(targetWin, targetDoc, '#dayInput', date);
+    await waitFor(function () {
+      return targetDoc.querySelector('#weeklyScheduleResult h3') &&
+        targetDoc.querySelector('#weeklyScheduleResult h3').textContent.indexOf(date + ' · 全校日课表') !== -1;
+    }, '全校日课表刷新未完成');
+    return targetDoc.querySelector('#weeklyScheduleResult').textContent;
+  }
+  function assertUnresolvedProjection(targetDoc, message) {
+    var cells = targetDoc.querySelectorAll('#weeklyScheduleResult .leave-unresolved-cell');
+    var cell = cells.length === 1 ? cells[0] : null;
+    assert(cell, message + '未显示请假未解决');
+    assert(cell.textContent.indexOf('请假未解决') !== -1, message + '缺少请假未解决文案');
+    assert(!cell.classList.contains('status-normal'), message + '错误显示为正常授课');
+  }
   function runtime() { return win.CourseScheduler.runtime; }
   async function ensureSecondClient() {
     if (secondWin && secondWin.CourseScheduler && secondWin.CourseScheduler.runtime) { return; }
@@ -76,6 +93,8 @@
   async function saveAndConfirm() {
     click('#saveDraftBtn'); await waitFor(function () { return !doc.querySelector('#saveDraftBtn').disabled && runtime().getState().drafts.length === 1; }, '草稿保存失败');
     show('versionPanel'); click('[data-confirm-draft]'); await waitFor(function () { return runtime().getState().drafts.length === 0; }, '草稿确定失败');
+    assert(runtime().getPlans().length === 0, '确定后仍保留旧候选方案');
+    assert(runtime().getLeaveBatch().length === 0, '确定后仍保留旧请假批次');
   }
   async function setBusinessTime(date, time) {
     show('settingsPanel'); click('#businessTimeManual'); value('#businessTimeDate', date); value('#businessTimeClock', time); click('#saveBusinessTimeBtn');
@@ -199,27 +218,33 @@
         showIn(secondDoc, 'versionPanel');
         var confirmButton = clickIn(secondDoc, '[data-confirm-draft]');
         await waitFor(function () { return secondWin.CourseScheduler.runtime.getState().drafts.length === 0; }, '第二客户端确定草稿失败');
+        assert(secondWin.CourseScheduler.runtime.getPlans().length === 0, '第二客户端确定后仍保留旧候选方案');
+        assert(secondWin.CourseScheduler.runtime.getLeaveBatch().length === 0, '第二客户端确定后仍保留旧请假批次');
         assert(!confirmButton.disabled && confirmButton.textContent === '确定草稿', '确定按钮完成后未恢复');
         await runtime().reload();
         assert(runtime().getState().versions.length === 1 && runtime().getState().confirmedPlans.length === 1, '第一客户端刷新后看不到确定版本');
       });
       await test('教师和年级实际课表跨客户端显示最终教师与学科', async function () {
         var activeMoves = win.CourseScheduler.versioning.activeMoves(runtime().getState());
+        assert(activeMoves.length > 0, '确认后没有有效调课');
         var originalProjection = win.CourseScheduler.effectiveSchedule.getTeacherSlotProjection('teacher-01', '2026-01-05', '第三节', activeMoves);
         assert(originalProjection.status === 'original_slot_reassigned' && originalProjection.actual, '已确定方案没有形成教师原课最终投影');
         var finalTeacherName = win.CourseScheduler.model.getTeacher(originalProjection.actual.teacher).name;
         var finalCourseText = '实际：' + finalTeacherName + ' · ' + originalProjection.actual.subject + '（' + originalProjection.actual.grade + '）';
+        var originalCourseText = '原课：teacher-01 · ' + win.CourseScheduler.model.subjectName(originalProjection.original.subject);
+        var affectedGrade = originalProjection.original.grade;
 
         var firstTeacherText = await renderScheduleIn(win, doc, 'teacher', 'teacher-01');
         var secondTeacherText = await renderScheduleIn(secondWin, secondDoc, 'teacher', 'teacher-01');
         assert(firstTeacherText.indexOf('原课被调整') !== -1, '教师原请假时段未显示原课被调整');
         assert(firstTeacherText.indexOf('调入 / 补课') !== -1, '教师补课时段未显示 moved_in');
         assert(firstTeacherText.indexOf(finalCourseText) !== -1, '教师原时段未显示已确定方案的最终教师和学科');
-        assert(firstTeacherText.indexOf('原课：teacher-01 · 数学') !== -1, '教师原时段缺少原教师或原学科');
+        assert(firstTeacherText.indexOf(originalCourseText) !== -1, '教师原时段缺少原教师或原学科');
+        assert(firstTeacherText.indexOf('请假未解决') === -1, '有效调课仍显示请假未解决');
         assert(firstTeacherText === secondTeacherText, '两个客户端教师实际课表显示不一致');
 
-        var firstGradeText = await renderScheduleIn(win, doc, 'grade', '四年级');
-        var secondGradeText = await renderScheduleIn(secondWin, secondDoc, 'grade', '四年级');
+        var firstGradeText = await renderScheduleIn(win, doc, 'grade', affectedGrade);
+        var secondGradeText = await renderScheduleIn(secondWin, secondDoc, 'grade', affectedGrade);
         assert(firstGradeText.indexOf('调整课程') !== -1, '年级课表未标识已调整课程');
         assert(firstGradeText.indexOf(originalProjection.actual.subject) !== -1, '年级课表未显示最终学科');
         assert(firstGradeText.indexOf('授课教师：' + finalTeacherName) !== -1, '年级课表未显示最终授课教师');
@@ -233,11 +258,19 @@
         assert(!revertButton.disabled && revertButton.textContent === '撤销此版本', '撤销按钮完成后未恢复');
         await secondWin.CourseScheduler.runtime.reload();
         assert(secondWin.CourseScheduler.runtime.getState().versions.length === 2 && secondWin.CourseScheduler.runtime.getState().versions[1].actionType === 'revert', '第二客户端刷新后看不到撤销版本');
+        assert(secondWin.CourseScheduler.versioning.activeMoves(secondWin.CourseScheduler.runtime.getState()).length === 0, '撤销后仍保留有效调课');
         var teacherText = await renderScheduleIn(secondWin, secondDoc, 'teacher', 'teacher-01');
-        assert(teacherText.indexOf('第三节 · 数学（四年级）') !== -1, '第二客户端撤销后教师课表未恢复');
+        var restoredProjection = secondWin.CourseScheduler.effectiveSchedule.getTeacherSlotProjection('teacher-01', '2026-01-05', '第三节', []);
+        var restoredCourseText = '第三节 · ' + secondWin.CourseScheduler.model.subjectName(restoredProjection.actual.subject) + '（' + secondWin.CourseScheduler.model.gradeName(restoredProjection.actual.grade) + '）';
+        assert(teacherText.indexOf(restoredCourseText) !== -1, '第二客户端撤销后教师课表未恢复');
         assert(teacherText.indexOf('原课被调整') === -1 && teacherText.indexOf('调入 / 补课') === -1, '撤销后仍残留已撤销课程状态');
-        var gradeText = await renderScheduleIn(secondWin, secondDoc, 'grade', '四年级');
+        assertUnresolvedProjection(secondDoc, '撤销后教师课表');
+        var gradeText = await renderScheduleIn(secondWin, secondDoc, 'grade', restoredProjection.actual.grade);
         assert(gradeText.indexOf('授课教师：teacher-01') !== -1, '第二客户端撤销后年级课表未恢复原教师');
+        assertUnresolvedProjection(secondDoc, '撤销后年级课表');
+        var dayText = await renderDayScheduleIn(secondWin, secondDoc, '2026-01-05');
+        assert(dayText.indexOf('请假未解决') !== -1, '撤销后全校日课表未显示请假未解决');
+        assertUnresolvedProjection(secondDoc, '撤销后全校日课表');
       });
 
       await test('单人多节方案可选择保存并确定', async function () { show('leavePanel'); await clearBatch(); await addLeave('teacher-01', '2026-01-05', '第三节', '2026-01-06', '第二节'); await solveAndSelect(); await saveAndConfirm(); assert(runtime().getState().versions.length === 3, '多节方案未生成确定版本'); });

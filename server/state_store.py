@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from datetime import date as calendar_date
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,194 @@ def _normalize_legacy_leave_classification(state: dict[str, Any]) -> dict[str, A
             leave.setdefault("leaveType", "unclassified")
             leave.setdefault("reasonCode", "")
     return state
+
+
+_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+_CALENDAR_CLOSURES = {"holiday", "no_class", "exam", "school_event"}
+
+
+def _parse_date(value: str) -> calendar_date | None:
+    try:
+        return calendar_date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _instructional_weekday(model_data: dict[str, Any], value: str) -> str | None:
+    parsed = _parse_date(value)
+    term = model_data["term"]
+    start = _parse_date(term["startDate"])
+    end = _parse_date(term["endDate"])
+    if parsed is None or start is None or end is None or parsed < start or parsed > end:
+        return None
+    exception = next(
+        (item for item in model_data.get("calendarExceptions", []) if item["date"] == value),
+        None,
+    )
+    if exception and exception["dayType"] in _CALENDAR_CLOSURES:
+        return None
+    if exception and exception.get("weekdayOverride"):
+        return str(exception["weekdayOverride"])
+    if parsed.weekday() >= 5:
+        return None
+    return _WEEKDAYS[parsed.weekday()]
+
+
+def _blocked_slot(
+    model_data: dict[str, Any], weekday: str, period_id: str, grade_id: str
+) -> bool:
+    period = next(
+        (item for item in model_data["periods"] if item["id"] == period_id), None
+    )
+    if period is None or period.get("allowsOrdinaryCourse") is False:
+        return True
+    if weekday == "星期五" and (
+        period_id == "第五节"
+        or period.get("name") == "第五节"
+        or int(period.get("order", 0)) == 5
+    ):
+        return True
+    return any(
+        item["weekday"] == weekday
+        and item["period"] == period_id
+        and item["grade"] in {"ALL", grade_id}
+        for item in model_data.get("unavailableSlots", [])
+    )
+
+
+def _leave_covers(
+    leave: dict[str, Any], teacher_id: str, value: str, period_id: str,
+    period_order: dict[str, int],
+) -> bool:
+    if leave.get("teacher") != teacher_id:
+        return False
+    start_date = leave.get("startDate")
+    end_date = leave.get("endDate")
+    start_period = leave.get("startPeriod")
+    end_period = leave.get("endPeriod")
+    if not all(isinstance(item, str) for item in (start_date, end_date, start_period, end_period)):
+        return False
+    if value < start_date or value > end_date:
+        return False
+    if (
+        period_id not in period_order
+        or start_period not in period_order
+        or end_period not in period_order
+    ):
+        return False
+    if value == start_date and period_order[period_id] < period_order[start_period]:
+        return False
+    if value == end_date and period_order[period_id] > period_order[end_period]:
+        return False
+    return True
+
+
+def _validate_effective_moves(
+    model_data: dict[str, Any], moves: list[dict[str, Any]], leaves: list[dict[str, Any]]
+) -> None:
+    """Validate a proposed effective timetable using stable resource IDs."""
+
+    courses = {item["id"]: item for item in model_data["courses"]}
+    periods = sorted(model_data["periods"], key=lambda item: int(item["order"]))
+    period_order = {item["id"]: index for index, item in enumerate(periods)}
+    latest: dict[str, dict[str, Any]] = {}
+
+    for move in moves:
+        latest[move["occurrenceId"]] = move
+
+    for occurrence_id, move in latest.items():
+        separator = occurrence_id.rfind("@")
+        course_id = occurrence_id[:separator] if separator > 0 else ""
+        origin_date = occurrence_id[separator + 1:] if separator > 0 else ""
+        course = courses.get(course_id)
+        weekday = _instructional_weekday(model_data, origin_date)
+        if (
+            course is None
+            or weekday != course["weekday"]
+            or _blocked_slot(model_data, weekday, course["period"], course["grade"])
+        ):
+            raise StateValidationError("move 引用了不存在的课程实例。")
+        if move.get("baseCourseId") not in {None, "", course_id}:
+            raise StateValidationError("move 的基础课程 ID 与课程实例不一致。")
+        if any(
+            move[field] != course[source]
+            for field, source in (
+                ("teacher", "teacher"),
+                ("subject", "subject"),
+                ("grade", "grade"),
+            )
+        ):
+            raise StateValidationError("move 的教师、学科或年级与课程实例不一致。")
+        target_weekday = _instructional_weekday(model_data, move["toDate"])
+        if target_weekday is None:
+            raise StateValidationError("move 的目标日期不是当前学期上课日。")
+        if _blocked_slot(model_data, target_weekday, move["toPeriod"], move["grade"]):
+            raise StateValidationError("move 的目标日期和节次属于班会或禁用时段。")
+        if any(
+            _leave_covers(
+                leave, move["teacher"], move["toDate"], move["toPeriod"], period_order
+            )
+            for leave in leaves
+        ):
+            raise StateValidationError("move 的目标时段与教师请假冲突。")
+    dates_to_check = {
+        value
+        for move in latest.values()
+        for value in (move["occurrenceId"].rsplit("@", 1)[-1], move["toDate"])
+    }
+    for value in dates_to_check:
+        weekday = _instructional_weekday(model_data, value)
+        if weekday is None:
+            continue
+        occurrences = [
+            {
+                "occurrenceId": course["id"] + "@" + value,
+                "teacher": course["teacher"],
+                "grade": course["grade"],
+                "period": course["period"],
+            }
+            for course in model_data["courses"]
+            if course["weekday"] == weekday
+            and not _blocked_slot(model_data, weekday, course["period"], course["grade"])
+            and course["id"] + "@" + value not in latest
+        ]
+        occurrences.extend(
+            {
+                "occurrenceId": move["occurrenceId"],
+                "teacher": move["teacher"],
+                "grade": move["grade"],
+                "period": move["toPeriod"],
+            }
+            for move in latest.values()
+            if move["toDate"] == value
+        )
+        teacher_slots: set[tuple[str, str]] = set()
+        grade_slots: set[tuple[str, str]] = set()
+        teacher_periods: dict[str, set[str]] = {}
+        for occurrence in occurrences:
+            teacher_key = (occurrence["teacher"], occurrence["period"])
+            grade_key = (occurrence["grade"], occurrence["period"])
+            if teacher_key in teacher_slots:
+                raise StateValidationError("同一教师在同一日期和节次最多只能有一门课程。")
+            if grade_key in grade_slots:
+                raise StateValidationError("同一年级在同一日期和节次最多只能有一门课程。")
+            teacher_slots.add(teacher_key)
+            grade_slots.add(grade_key)
+            teacher_periods.setdefault(occurrence["teacher"], set()).add(
+                occurrence["period"]
+            )
+        for occupied in teacher_periods.values():
+            longest = current = 0
+            previous_group: str | None = None
+            for period in periods:
+                group = str(period.get("continuousGroup") or "")
+                if group != previous_group:
+                    current = 0
+                current = current + 1 if period["id"] in occupied else 0
+                longest = max(longest, current)
+                previous_group = group
+            if longest > 3:
+                raise StateValidationError("调课后同一教师连续上课超过三节。")
 
 
 class StateStore:
@@ -618,6 +807,7 @@ class StateStore:
             raise StateValidationError("业务时间模式无效。")
 
         with self.database.read() as connection:
+            model_data = self._model_data(connection)
             semester_id = connection.execute(
                 "SELECT semester_id FROM semesters WHERE is_active=1"
             ).fetchone()[0]
@@ -750,6 +940,31 @@ class StateStore:
             self._validate_moves(
                 moves, teacher_ids, subject_ids, grade_ids, period_ids
             )
+            if plan in state["confirmedPlans"]:
+                if plan.get("unresolvedOccurrenceIds", []):
+                    raise StateValidationError("未覆盖全部请假课程的方案不能确认。")
+                required_occurrences = {
+                    occurrence_id
+                    for leave_id in leave_request_ids
+                    for occurrence_id in leaves_by_id[leave_id].get(
+                        "affectedOccurrenceIds", []
+                    )
+                }
+                moved_occurrences = {move.get("occurrenceId") for move in moves}
+                if not required_occurrences.issubset(moved_occurrences):
+                    raise StateValidationError("确认方案未覆盖全部请假课程。")
+
+        active_moves = [
+            move
+            for plan in state["confirmedPlans"]
+            if not plan.get("reverted", False)
+            for move in plan["moves"]
+        ]
+        _validate_effective_moves(model_data, active_moves, state["leaveRequests"])
+        for plan in generated_plans + state["drafts"]:
+            _validate_effective_moves(
+                model_data, active_moves + plan["moves"], state["leaveRequests"]
+            )
 
         version_numbers: set[str] = set()
         versions_by_number: dict[str, dict[str, Any]] = {}
@@ -776,6 +991,18 @@ class StateStore:
             snapshot = version.get("stateSnapshot", {})
             _require_dict(snapshot, "version.stateSnapshot")
             if version["actionType"] == "confirm":
+                required_occurrences = {
+                    occurrence_id
+                    for leave_id in version_leave_ids
+                    for occurrence_id in leaves_by_id[leave_id].get(
+                        "affectedOccurrenceIds", []
+                    )
+                }
+                moved_occurrences = {
+                    move.get("occurrenceId") for move in version_moves
+                }
+                if not required_occurrences.issubset(moved_occurrences):
+                    raise StateValidationError("确认版本未覆盖全部请假课程。")
                 confirmed_numbers.add(number)
             elif version["actionType"] == "revert":
                 reverted_number = _require_text(
@@ -816,7 +1043,8 @@ class StateStore:
         period_ids: set[str],
     ) -> None:
         occurrence_ids: set[str] = set()
-        target_slots: set[tuple[str, str]] = set()
+        teacher_target_slots: set[tuple[str, str, str]] = set()
+        grade_target_slots: set[tuple[str, str, str]] = set()
         for move in moves:
             if not isinstance(move, dict):
                 raise StateValidationError("move 必须是对象。")
@@ -842,10 +1070,14 @@ class StateStore:
             if move["occurrenceId"] in occurrence_ids:
                 raise StateValidationError("同一课程实例在一个方案中最多参与一次。")
             occurrence_ids.add(move["occurrenceId"])
-            target = (move["toDate"], move["toPeriod"])
-            if target in target_slots:
-                raise StateValidationError("同一目标日期和节次最多接收一个课程实例。")
-            target_slots.add(target)
+            teacher_target = (move["teacher"], move["toDate"], move["toPeriod"])
+            if teacher_target in teacher_target_slots:
+                raise StateValidationError("同一教师在同一日期和节次最多只能有一门课程。")
+            teacher_target_slots.add(teacher_target)
+            grade_target = (move["grade"], move["toDate"], move["toPeriod"])
+            if grade_target in grade_target_slots:
+                raise StateValidationError("同一年级在同一日期和节次最多只能有一门课程。")
+            grade_target_slots.add(grade_target)
 
     def _assert_history_append_only(self, connection, state: dict[str, Any]) -> None:
         current = self._state_context(connection, self._model_data(connection))["state"]
