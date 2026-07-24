@@ -44,9 +44,9 @@ class StateStoreTests(unittest.TestCase):
             "id": "leave-roundtrip",
             "teacher": "teacher-01",
             "startDate": "2026-01-05",
-            "startPeriod": "第三节",
+            "startPeriod": "第一节",
             "endDate": "2026-01-05",
-            "endPeriod": "第三节",
+            "endPeriod": "第一节",
             "leaveType": "personal",
             "reasonCode": "sick",
             "reason": "测试",
@@ -59,23 +59,35 @@ class StateStoreTests(unittest.TestCase):
             "occurrenceId": "demo-course-001@2026-01-05",
             "baseCourseId": "demo-course-001",
             "teacher": "teacher-01",
-            "subject": "数学",
-            "grade": "四年级",
+            "subject": "语文",
+            "grade": "三年级",
             "fromDate": "2026-01-05",
-            "fromPeriod": "第三节",
-            "toDate": "2026-01-06",
-            "toPeriod": "第五节",
+            "fromPeriod": "第一节",
+            "toDate": "2026-01-05",
+            "toPeriod": "第二节",
         }
+        partner_move = {
+            "occurrenceId": "demo-course-002@2026-01-05",
+            "baseCourseId": "demo-course-002",
+            "teacher": "teacher-08",
+            "subject": "数学",
+            "grade": "三年级",
+            "fromDate": "2026-01-05",
+            "fromPeriod": "第二节",
+            "toDate": "2026-01-05",
+            "toPeriod": "第一节",
+        }
+        moves = [move, partner_move]
         state["leaveRequests"] = [leave]
         state["drafts"] = [
             {
                 "id": "draft-roundtrip",
                 "status": "draft",
                 "leaveRequestIds": [leave["id"]],
-                "moves": [move],
-                "unresolvedOccurrenceIds": [],
+                "moves": [],
+                "unresolvedOccurrenceIds": [leave["affectedOccurrenceIds"][0]],
                 "scoreSummary": {
-                    "covered": 1,
+                    "covered": 0,
                     "sameWeek": True,
                     "searchReachedLimit": False,
                 },
@@ -89,7 +101,7 @@ class StateStoreTests(unittest.TestCase):
             {
                 "id": "confirmed-roundtrip",
                 "versionNumber": "V1",
-                "moves": [move],
+                "moves": copy.deepcopy(moves),
                 "reverted": False,
             }
         ]
@@ -100,10 +112,10 @@ class StateStoreTests(unittest.TestCase):
                 "actionType": "confirm",
                 "sourceDraftId": "draft-source",
                 "leaveRequests": [leave["id"]],
-                "moves": [move],
+                "moves": copy.deepcopy(moves),
                 "reason": "确定原因",
                 "notes": "确定备注",
-                "stateSnapshot": {"activeMoves": [move]},
+                "stateSnapshot": {"activeMoves": copy.deepcopy(moves)},
             }
         ]
         active_batch = [
@@ -116,10 +128,10 @@ class StateStoreTests(unittest.TestCase):
                         "baseCourseId": "demo-course-001",
                         "date": "2026-01-05",
                         "weekday": "星期一",
-                        "period": "第三节",
+                        "period": "第一节",
                         "teacher": "teacher-01",
-                        "subject": "数学",
-                        "grade": "四年级",
+                        "subject": "语文",
+                        "grade": "三年级",
                     }
                 ],
             }
@@ -129,10 +141,10 @@ class StateStoreTests(unittest.TestCase):
                 "id": "generated-roundtrip",
                 "status": "draft",
                 "leaveRequestIds": [leave["id"]],
-                "moves": [move],
-                "unresolvedOccurrenceIds": [],
+                "moves": [],
+                "unresolvedOccurrenceIds": [leave["affectedOccurrenceIds"][0]],
                 "scoreSummary": {
-                    "covered": 1,
+                    "covered": 0,
                     "workload": 2,
                     "sameWeek": 1,
                     "searchReachedLimit": False,
@@ -260,22 +272,50 @@ class StateStoreTests(unittest.TestCase):
 
     def test_move_uniqueness_rules_are_enforced_transactionally(self) -> None:
         state, active_batch, generated = self.maximal_payload()
-        duplicate = copy.deepcopy(generated[0]["moves"][0])
+        original = copy.deepcopy(state["confirmedPlans"][0]["moves"][0])
+        duplicate = copy.deepcopy(original)
         duplicate["fromDate"] = "2026-01-07"
-        generated[0]["moves"].append(duplicate)
+        generated[0]["moves"] = [original, duplicate]
         with self.assertRaises(StateValidationError):
             self.store.write_state(1, state, active_batch, generated)
         self.assertEqual(self.store.read_snapshot()["data_revision"], 1)
 
-        state, active_batch, generated = self.maximal_payload()
-        duplicate_target = copy.deepcopy(generated[0]["moves"][0])
-        duplicate_target["occurrenceId"] = "demo-course-002@2026-01-07"
-        duplicate_target["baseCourseId"] = "demo-course-002"
-        duplicate_target["fromDate"] = "2026-01-07"
-        generated[0]["moves"].append(duplicate_target)
-        with self.assertRaises(StateValidationError):
-            self.store.write_state(1, state, active_batch, generated)
-        self.assertEqual(self.store.read_snapshot()["data_revision"], 1)
+    def test_target_slot_resources_are_validated_independently(self) -> None:
+        snapshot = self.store.read_snapshot()
+        teachers = {item["id"] for item in snapshot["state"]["teachers"]}
+        subjects = set(snapshot["model_data"]["subjects"])
+        grades = set(snapshot["model_data"]["grades"])
+        periods = {item["id"] for item in snapshot["model_data"]["periods"]}
+        common = {
+            "fromDate": "2026-01-05",
+            "fromPeriod": "第一节",
+            "toDate": "2026-01-06",
+            "toPeriod": "第二节",
+            "subject": next(iter(subjects)),
+        }
+        first = {
+            **common,
+            "occurrenceId": "synthetic-a@2026-01-05",
+            "teacher": "teacher-01",
+            "grade": "三年级",
+        }
+        parallel = {
+            **common,
+            "occurrenceId": "synthetic-b@2026-01-05",
+            "teacher": "teacher-02",
+            "grade": "四年级",
+        }
+        self.store._validate_moves([first, parallel], teachers, subjects, grades, periods)
+        with self.assertRaisesRegex(StateValidationError, "同一教师"):
+            self.store._validate_moves(
+                [first, {**parallel, "teacher": first["teacher"]}],
+                teachers, subjects, grades, periods,
+            )
+        with self.assertRaisesRegex(StateValidationError, "同一年级"):
+            self.store._validate_moves(
+                [first, {**parallel, "grade": first["grade"]}],
+                teachers, subjects, grades, periods,
+            )
 
     def test_legacy_preview_import_backup_and_nonempty_protection(self) -> None:
         state, _, _ = self.maximal_payload()

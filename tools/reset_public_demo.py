@@ -81,7 +81,6 @@ def reset_public_demo(data_dir: Path = DEFAULT_DATA_DIR, database: Database | No
     courses = snapshot["model_data"]["courses"]
     first, second, third = courses[0], courses[1], courses[2]
     monday = "2026-09-07"
-    tuesday = "2026-09-08"
     wednesday = "2026-09-09"
 
     def occurrence(course: dict, date: str) -> str:
@@ -114,8 +113,14 @@ def reset_public_demo(data_dir: Path = DEFAULT_DATA_DIR, database: Database | No
     move = {
         "occurrenceId": occurrence(first, monday), "baseCourseId": first["id"],
         "teacher": first["teacher"], "subject": first["subject"], "grade": first["grade"],
-        "fromDate": monday, "fromPeriod": first["period"], "toDate": tuesday,
-        "toPeriod": "第五节",
+        "fromDate": monday, "fromPeriod": first["period"], "toDate": monday,
+        "toPeriod": second["period"],
+    }
+    partner_move = {
+        "occurrenceId": occurrence(second, monday), "baseCourseId": second["id"],
+        "teacher": second["teacher"], "subject": second["subject"], "grade": second["grade"],
+        "fromDate": monday, "fromPeriod": second["period"], "toDate": monday,
+        "toPeriod": first["period"],
     }
     reverted_move = {
         "occurrenceId": occurrence(second, wednesday), "baseCourseId": second["id"],
@@ -132,13 +137,13 @@ def reset_public_demo(data_dir: Path = DEFAULT_DATA_DIR, database: Database | No
         "updatedAt": "2026-08-22T08:00:00Z",
     }]
     state["confirmedPlans"] = [
-        {"id": "demo-confirmed", "versionNumber": "V1", "leaveRequestIds": [personal["id"]], "moves": [move], "unresolvedOccurrenceIds": [], "reverted": False},
+        {"id": "demo-confirmed", "versionNumber": "V1", "leaveRequestIds": [personal["id"]], "moves": [move, partner_move], "unresolvedOccurrenceIds": [], "reverted": False},
         {"id": "demo-reverted", "versionNumber": "V2", "leaveRequestIds": [official["id"]], "moves": [reverted_move], "unresolvedOccurrenceIds": [], "reverted": True},
     ]
     state["versions"] = [
-        {"versionNumber": "V1", "timestamp": "2026-08-23T08:00:00Z", "actionType": "confirm", "sourceDraftId": "demo-confirmed", "leaveRequests": [personal["id"]], "moves": [move], "reason": "合成确认", "notes": "", "stateSnapshot": {"activeMoves": [move]}},
-        {"versionNumber": "V2", "timestamp": "2026-08-24T08:00:00Z", "actionType": "confirm", "sourceDraftId": "demo-reverted", "leaveRequests": [official["id"]], "moves": [reverted_move], "reason": "合成确认", "notes": "", "stateSnapshot": {"activeMoves": [move, reverted_move]}},
-        {"versionNumber": "V3", "timestamp": "2026-08-25T08:00:00Z", "actionType": "revert", "sourceDraftId": None, "revertedVersion": "V2", "leaveRequests": [], "moves": [], "reason": "合成撤销", "notes": "", "stateSnapshot": {"activeMoves": [move]}},
+        {"versionNumber": "V1", "timestamp": "2026-08-23T08:00:00Z", "actionType": "confirm", "sourceDraftId": "demo-confirmed", "leaveRequests": [personal["id"]], "moves": [move, partner_move], "reason": "合成确认", "notes": "", "stateSnapshot": {"activeMoves": [move, partner_move]}},
+        {"versionNumber": "V2", "timestamp": "2026-08-24T08:00:00Z", "actionType": "confirm", "sourceDraftId": "demo-reverted", "leaveRequests": [official["id"]], "moves": [reverted_move], "reason": "合成确认", "notes": "", "stateSnapshot": {"activeMoves": [move, partner_move, reverted_move]}},
+        {"versionNumber": "V3", "timestamp": "2026-08-25T08:00:00Z", "actionType": "revert", "sourceDraftId": None, "revertedVersion": "V2", "leaveRequests": [], "moves": [], "reason": "合成撤销", "notes": "", "stateSnapshot": {"activeMoves": [move, partner_move]}},
     ]
     store.write_state(snapshot["data_revision"], state, [{"valid": True, "leaveRequest": pending, "affected": []}], [], allow_history_rewrite=True)
     return {**result, "mode": "synthetic-demo", "semester_id": "demo-2026-H2"}
