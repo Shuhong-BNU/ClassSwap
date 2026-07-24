@@ -321,7 +321,7 @@ Deno.test('三教师环交换按完整方案计算每个时段的最终占用', 
 Deno.test('教师改名后投影保持教师 ID，显示从主数据读取最新姓名', function () {
   const teacherId = english.teacher;
   const originalName = model.getTeacher(teacherId).name;
-  const latestName = '示范学校超长姓名教师用于换行验收';
+  const latestName = '公开演示超长姓名教师用于换行验收';
   try {
     assert(model.renameTeacher(teacherId, latestName), '测试教师改名失败');
     const projection = effective.getGradeSlotProjection('四年级', scheduleDate, math.period, twoWayMoves);

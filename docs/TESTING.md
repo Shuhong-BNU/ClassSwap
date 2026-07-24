@@ -13,7 +13,7 @@ deno check js/*.js tests/*.js
 deno run --allow-read tests/command-runner.js
 deno test --allow-read tests/display-time-tests.js tests/effective-timetable-tests.js \
   tests/semester-runtime-tests.js tests/session-context-tests.js tests/runtime-mode-tests.js
-deno test --allow-read tests/page-bootstrap-tests.js tests/statistics-csv-tests.js
+deno test --allow-read tests/statistics-csv-tests.js
 deno run --allow-read tests/migration-check.js
 ```
 
@@ -25,7 +25,7 @@ deno run --allow-read tests/migration-check.js
 python3 -m server.app --host 127.0.0.1 --port 8877 --data-dir /tmp/classswap-integration-test
 ```
 
-然后打开 <http://127.0.0.1:8877/tests/integration-runner.html>。结束后停止临时服务。
+然后打开 <http://127.0.0.1:8877/tests/page-bootstrap-runner.html>（可使用 `term=demo-2026-H1&semesters=1` 验证空白公开基线）或 <http://127.0.0.1:8877/tests/integration-runner.html>。页面 bootstrap runner 依赖浏览器 DOM，不作为 Deno test 执行。结束后停止临时服务。
 
 ## 核心人工验收
 

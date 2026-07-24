@@ -12,16 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseMetadataTests(unittest.TestCase):
-    def test_all_runtime_editions_share_one_core_release(self) -> None:
+    def test_public_demo_uses_the_shared_core_release(self) -> None:
         catalog = load_release_catalog(ROOT)
         self.assertEqual(catalog["core_version"], "2.2.0")
         self.assertEqual(catalog["release_date"], "2026-07-24")
-        labels = {
-            "full": "完整版",
-            "lite": "精简版",
-            "public-demo": "公开演示版",
-            "manual-test": "内部测试版",
-        }
+        labels = {"public-demo": "公开演示版"}
         for edition, label in labels.items():
             resolved = resolve_release_metadata(edition, ROOT)
             self.assertEqual(resolved["version"], "2.2.0")

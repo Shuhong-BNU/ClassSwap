@@ -19,7 +19,7 @@
 
 ## 部署与维护人员
 
-- [版本历史](VERSION_HISTORY.md)：统一产品版本语义与各 edition 的共同核心版本。
+- [版本历史](VERSION_HISTORY.md)：公开演示版的产品版本语义。
 - [部署与运行](LOCAL_DEPLOYMENT.md)：Python 3.9+、本机服务、数据目录、健康检查和故障排查。
 - [备份、恢复与迁移](BACKUP_AND_RECOVERY.md)：完整迁移包、恢复保护和公开演示 reset 边界。
 - [维护指南](MAINTENANCE.md)：日常检查、学期维护、安全升级和发版前门禁。

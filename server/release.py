@@ -11,7 +11,7 @@ from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RELEASE_PATH = Path("data/release.json")
-REQUIRED_EDITIONS = frozenset({"full", "lite", "public-demo", "manual-test"})
+REQUIRED_EDITIONS = frozenset({"public-demo"})
 _VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
 
 

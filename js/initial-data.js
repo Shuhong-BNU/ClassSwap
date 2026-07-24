@@ -1,4 +1,4 @@
-// Generated from data/seed.json by tools/generate-demo-data.py.
+// Generated from data/seed.json by tools/generate-initial-data.py.
 // Do not edit this derived file by hand.
 (function (app) {
   'use strict';
