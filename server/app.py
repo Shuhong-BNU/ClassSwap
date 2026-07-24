@@ -20,7 +20,8 @@ from .api import WRITE_METHODS, trusted_write_origin, write_binary, write_error,
 from .audit import AuditContext, AuditLog, AuditValidationError
 from .backup import BackupError, BackupValidationError, PortableBackupManager
 from .database import Database
-from .migrations import DatabaseCompatibilityError, utc_now
+from .migrations import DatabaseCompatibilityError, LATEST_SCHEMA_VERSION, utc_now
+from .release import resolve_release_metadata
 from .semester_import import SemesterImportService
 from .semester_templates import (
     build_blank_template_zip,
@@ -133,16 +134,19 @@ class LocalSchedulerServer(ThreadingHTTPServer):
         handler,
         database: Database,
         state_store: StateStore,
-        runtime_identity: dict[str, str],
+        runtime_identity: dict[str, object],
     ) -> None:
         self.database = database
         self.state_store = state_store
         self.runtime_identity = runtime_identity
         self.audit_log = AuditLog(database)
-        self.backup_manager = PortableBackupManager(database.path)
+        self.backup_manager = PortableBackupManager(
+            database.path, supported_schema_versions={4, LATEST_SCHEMA_VERSION}
+        )
         self.semester_import = SemesterImportService(database, self.backup_manager)
         self.statistics = StatisticsService(database)
         super().__init__(address, handler)
+        self.runtime_identity["port"] = self.server_port
 
 
 class SchedulerHandler(SimpleHTTPRequestHandler):
@@ -263,8 +267,7 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
                 "status": "ok",
                 "database": "ok",
                 "schema_version": self.server.database.schema_version(),
-                "app_identity": self.server.runtime_identity["app_identity"],
-                "environment": self.server.runtime_identity["environment"],
+                **self.server.runtime_identity,
             })
             return True
         if path == "/api/runtime-identity":
@@ -543,6 +546,7 @@ class SchedulerHandler(SimpleHTTPRequestHandler):
                     with manager.prepare_restore(automatic_path) as fallback:
                         try:
                             manager.replace_database(prepared)
+                            database.initialize()
                             with database.transaction() as connection:
                                 restored_row = connection.execute(
                                     "SELECT value FROM app_meta WHERE key='data_revision'"
@@ -1004,13 +1008,15 @@ def create_server(
 ) -> LocalSchedulerServer:
     if runtime_profile not in RUNTIME_PROFILES:
         raise ValueError(f"未知运行配置：{runtime_profile}")
+    root = Path(root).resolve()
     database = Database(Path(data_dir) / "classswap_demo.sqlite3", root / "data" / "seed.json")
     database.initialize()
     state_store = StateStore(database)
     handler = partial(SchedulerHandler, directory=str(root))
-    return LocalSchedulerServer(
-        (host, port), handler, database, state_store, RUNTIME_PROFILES[runtime_profile]
-    )
+    runtime_identity = dict(RUNTIME_PROFILES[runtime_profile])
+    runtime_identity["project_root"] = str(root)
+    runtime_identity.update(resolve_release_metadata("public-demo", root))
+    return LocalSchedulerServer((host, port), handler, database, state_store, runtime_identity)
 
 
 def build_parser() -> argparse.ArgumentParser:

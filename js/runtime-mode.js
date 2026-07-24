@@ -23,7 +23,9 @@
         if (!response.ok) { throw new Error('health unavailable'); }
         return response.json();
       }).then(function (health) {
-        if (health.app_identity !== identity.appIdentity || health.environment !== identity.environment) {
+        if (health.app_identity !== identity.appIdentity || health.environment !== identity.environment ||
+            health.edition !== identity.edition || health.port !== identity.port ||
+            health.version !== identity.version || health.build_id !== identity.buildId) {
           throw new Error('当前页面属于' + (identity.displayName || '此系统') + '，但连接到了不匹配的后端。已阻止读写，请启动对应项目。');
         }
         app.runtimeMode = { shared: health.ok === true, legacy: false, identity: health.app_identity };
