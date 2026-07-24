@@ -6,16 +6,16 @@
   <title>课程管理系统页面集成测试</title>
   <style>
     body { max-width: 1080px; margin: 24px auto; padding: 0 18px; color: #17212b; font: 15px/1.5 Arial, sans-serif; }
-    .summary { display: flex; gap: 10px; margin: 14px 0; }.summary span { padding: 7px 10px; border-radius: 4px; background: #eef3f6; font-weight: 700; }
-    .pass { color: #18794e; }.fail { color: #b42318; } li { margin: 5px 0; } iframe { width: 100%; height: 720px; margin-top: 20px; border: 1px solid #ccd5dc; }
+    .summary { display: flex; gap: 10px; margin: 14px 0; }.summary span, button { padding: 7px 10px; border-radius: 4px; background: #eef3f6; font-weight: 700; }
+    button { border: 1px solid #9daebc; color: #17212b; cursor: pointer; }.pass { color: #18794e; }.fail { color: #b42318; } li { margin: 7px 0; } details { margin: 4px 0 12px; } pre { max-height: 380px; overflow: auto; padding: 10px; background: #f6f8fa; font-size: 12px; white-space: pre-wrap; } iframe { width: 100%; height: 720px; margin-top: 20px; border: 1px solid #ccd5dc; }
   </style>
   <script defer src="integration-tests.js"></script>
 </head>
 <body>
   <h1>页面工作流集成测试</h1>
-  <p>本页仅通过本地HTTP服务运行，操作下方正式页面并验证单节、多节、多人、版本和JSON闭环。</p>
-  <div class="summary"><span id="passed">通过：0</span><span id="failed">失败：0</span><span id="running">正在运行</span></div>
+  <p>每个业务场景从独立的共享公开基线开始。测试结束后可下载逐条原始错误、状态快照与 solver 诊断 JSON。</p>
+  <div class="summary"><span id="passed">通过：0</span><span id="failed">失败：0</span><span id="running">正在运行</span><button id="downloadReport" type="button">下载 JSON 报告</button></div>
   <ol id="results"></ol>
-  <iframe id="appFrame" src="../index.html" title="被测正式页面"></iframe>
+  <iframe id="appFrame" src="../index.html" title="被测公开页面"></iframe>
 </body>
 </html>
