@@ -1627,10 +1627,14 @@
         perform(confirm, '正在确定...', async function () {
           var result = app.versioning.confirmDraft(state, confirm.getAttribute('data-confirm-draft'));
           if (!result.ok) { setStorageMessage(result.error, false); return; }
+          currentPlans = [];
+          leaveBatch = [];
           if (!await persist('已确定为 ' + formatVersion(result.version) + '。', {
             action_type: 'plan_confirmed', object_type: 'schedule_version', object_id: result.version.versionNumber,
             change_summary: '确定调课草稿', metadata: { move_count: result.version.moves.length }
           })) { return; }
+          renderBatch();
+          renderPlans();
           renderVersions();
           renderWeek();
         });

@@ -76,6 +76,8 @@
   async function saveAndConfirm() {
     click('#saveDraftBtn'); await waitFor(function () { return !doc.querySelector('#saveDraftBtn').disabled && runtime().getState().drafts.length === 1; }, '草稿保存失败');
     show('versionPanel'); click('[data-confirm-draft]'); await waitFor(function () { return runtime().getState().drafts.length === 0; }, '草稿确定失败');
+    assert(runtime().getPlans().length === 0, '确定后仍保留旧候选方案');
+    assert(runtime().getLeaveBatch().length === 0, '确定后仍保留旧请假批次');
   }
   async function setBusinessTime(date, time) {
     show('settingsPanel'); click('#businessTimeManual'); value('#businessTimeDate', date); value('#businessTimeClock', time); click('#saveBusinessTimeBtn');
@@ -199,6 +201,8 @@
         showIn(secondDoc, 'versionPanel');
         var confirmButton = clickIn(secondDoc, '[data-confirm-draft]');
         await waitFor(function () { return secondWin.CourseScheduler.runtime.getState().drafts.length === 0; }, '第二客户端确定草稿失败');
+        assert(secondWin.CourseScheduler.runtime.getPlans().length === 0, '第二客户端确定后仍保留旧候选方案');
+        assert(secondWin.CourseScheduler.runtime.getLeaveBatch().length === 0, '第二客户端确定后仍保留旧请假批次');
         assert(!confirmButton.disabled && confirmButton.textContent === '确定草稿', '确定按钮完成后未恢复');
         await runtime().reload();
         assert(runtime().getState().versions.length === 1 && runtime().getState().confirmedPlans.length === 1, '第一客户端刷新后看不到确定版本');
