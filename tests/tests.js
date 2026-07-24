@@ -146,7 +146,7 @@
       assert(occurrences.length === expected.length && occurrences.every(function (item) { return item.occurrenceId === item.baseCourseId + '@2026-01-05'; }), '课程实例生成不正确');
     });
     test('业务时间模式支持本机时间与手动时间', function () {
-      var system = businessTime.current({ mode: 'system' }, new Date(2026, 5, 1, 9, 10));
+      var system = businessTime.current({ mode: 'system' }, new Date('2026-06-01T01:10:00Z'));
       var manual = businessTime.current({ mode: 'manual', manualDate: '2026-06-01', manualTime: '09:10' });
       assert(system.mode === 'system' && system.date === '2026-06-01' && system.time === '09:10' && !system.warning, '本机时间模式不正确');
       assert(manual.mode === 'manual' && manual.date === '2026-06-01' && manual.time === '09:10' && manual.warning, '手动业务时间模式不正确');
