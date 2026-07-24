@@ -195,13 +195,20 @@
     function unresolvedLeaveOccurrenceIds() {
       var resolved = {};
       activeMoves().forEach(function (move) { resolved[move.occurrenceId] = true; });
-      var unresolved = {};
-      leaveBatch.forEach(function (entry) {
-        (entry.affected || []).forEach(function (occurrence) {
-          if (!resolved[occurrence.occurrenceId]) { unresolved[occurrence.occurrenceId] = true; }
+      var affected = {};
+      (Array.isArray(state.leaveRequests) ? state.leaveRequests : []).forEach(function (leave) {
+        (leave && Array.isArray(leave.affectedOccurrenceIds) ? leave.affectedOccurrenceIds : []).forEach(function (occurrenceId) {
+          if (typeof occurrenceId === 'string' && occurrenceId) { affected[occurrenceId] = true; }
         });
       });
-      return Object.keys(unresolved);
+      (Array.isArray(leaveBatch) ? leaveBatch : []).forEach(function (entry) {
+        (entry && Array.isArray(entry.affected) ? entry.affected : []).forEach(function (occurrence) {
+          if (occurrence && typeof occurrence.occurrenceId === 'string' && occurrence.occurrenceId) {
+            affected[occurrence.occurrenceId] = true;
+          }
+        });
+      });
+      return Object.keys(affected).filter(function (occurrenceId) { return !resolved[occurrenceId]; });
     }
 
     function showPanel(panelId) {
