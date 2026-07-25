@@ -1,0 +1,33 @@
+name: Public validation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Compile Python
+        run: python3 -m compileall -q server server_tests
+      - name: Python unit tests
+        run: python3 -m unittest discover -s server_tests -v
+      - name: Check JavaScript
+        run: deno check js/*.js tests/*.js
+      - name: Command runner
+        run: deno run --allow-read tests/command-runner.js
+      - name: Deno core suites
+        run: deno test --allow-read tests/display-time-tests.js tests/effective-timetable-tests.js tests/semester-runtime-tests.js tests/session-context-tests.js tests/runtime-mode-tests.js tests/statistics-csv-tests.js
+      - name: Migration check
+        run: deno run --allow-read tests/migration-check.js
+      - name: Public data scan
+        run: deno run --allow-read tests/school-name-scan.js
